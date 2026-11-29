@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <title>Verity — AI Answer Verification</title>
+  <style>
+    :root{--bg:#faf8f4;--paper:#fffefa;--ink:#25231f;--muted:#807b72;--line:#e8e3da;--accent:#c36a4b;--accent-dark:#a94f35;--soft:#f3eee6;--green:#287255;--red:#b64d48;--amber:#9a6b23;--shadow:0 10px 40px rgba(49,40,27,.045)}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+    button,textarea,input{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.48}
+    .shell{min-height:100vh;display:flex}.sidebar{width:238px;flex-shrink:0;border-right:1px solid var(--line);background:#f7f4ee;padding:26px 18px;display:flex;flex-direction:column;gap:34px}
+    .brand{display:flex;align-items:center;gap:12px;padding:0 10px;font-weight:710;letter-spacing:-.7px;font-size:20px}.brand-mark{width:34px;height:34px;background:var(--accent);color:white;border-radius:11px;display:grid;place-items:center;font-family:Georgia,serif;font-size:24px;transform:rotate(-8deg)}.brand-mark span{transform:rotate(8deg)}
+    .nav-group{display:grid;gap:7px}.nav-label{font-size:11px;color:#9b958b;text-transform:uppercase;letter-spacing:1.1px;margin:0 12px 5px;font-weight:700}.nav{border:0;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;background:transparent;color:#645f56;text-align:left;font-size:14px}.nav.active{background:#ebe5db;color:#3f3730;font-weight:650}.nav svg{width:19px;height:19px;stroke-width:1.8}.sidebar-bottom{margin-top:auto;border-top:1px solid var(--line);padding:20px 10px 0;font-size:12px;color:#979085;line-height:1.8}
+    main{flex:1;min-width:0}.topbar{height:72px;display:flex;align-items:center;justify-content:space-between;padding:0 max(30px,calc((100vw - 1080px)/2));border-bottom:1px solid rgba(232,227,218,.75)}.topbar-label{font-size:13px;color:#8d867c}.api-state{display:inline-flex;align-items:center;gap:8px;color:#6c655b;font-size:12px}.state-dot{width:7px;height:7px;border-radius:50%;background:#6c9c80}.api-state .state-dot.warn{background:#c88e57}
+    .main-content{max-width:860px;margin:0 auto;padding:70px 28px 96px}.eyebrow{font-size:12px;font-weight:700;letter-spacing:2px;color:var(--accent);text-transform:uppercase;display:flex;align-items:center;gap:10px}.eyebrow:before{content:"";width:22px;height:1px;background:var(--accent)}h1{font-family:Georgia,"Times New Roman","Songti SC",serif;font-weight:500;letter-spacing:-1.7px;font-size:clamp(38px,5vw,56px);line-height:1.16;margin:23px 0 16px}.lede{color:#8a8377;font-size:15px;line-height:1.9;max-width:550px;margin:0 0 42px}.composer{border:1px solid #e2ddd5;border-radius:19px;background:var(--paper);box-shadow:var(--shadow);overflow:hidden;transition:border-color .2s,box-shadow .2s}.composer:focus-within{border-color:#ceaa98;box-shadow:0 12px 40px rgba(97,66,45,.075)}textarea{resize:vertical;min-height:200px;width:100%;padding:25px 27px 12px;border:0;background:transparent;color:var(--ink);outline:0;font-size:15px;line-height:1.85}textarea::placeholder{color:#ada79f}.compose-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 18px 16px 26px;border-top:1px solid #f0ede7}.compose-hint{font-size:12px;color:#9f988f}.btn{border-radius:11px;display:inline-flex;align-items:center;justify-content:center;gap:9px;border:1px solid transparent;padding:12px 19px;font-size:13px;font-weight:700;transition:background .15s,transform .15s}.btn svg{width:16px;height:16px}.btn.primary{background:var(--accent);color:#fff}.btn.primary:hover:not(:disabled){background:var(--accent-dark);transform:translateY(-1px)}.btn.secondary{border-color:var(--line);background:var(--paper);color:#645b50}.btn.secondary:hover{background:#f5f0e9}.btn.ghost{background:transparent;color:#756e63;padding:7px 10px}.btn.ghost:hover{background:#f2ede6}.under-composer{display:flex;align-items:center;gap:9px;justify-content:center;margin-top:19px;color:#a49c90;font-size:12px}
+    .panel{margin-top:40px;background:var(--paper);border:1px solid var(--line);border-radius:19px;padding:27px 28px;box-shadow:var(--shadow)}.panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}.kicker{font-size:11px;letter-spacing:1.4px;font-weight:700;color:#a8a093;text-transform:uppercase}.panel h2{font-family:Georgia,"Songti SC",serif;font-size:27px;font-weight:500;margin:10px 0 0;letter-spacing:-.5px}.pill{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:8px 12px;background:#eeeae3;color:#665f55;font-size:12px;font-weight:650}.pill.processing{color:#956432;background:#f9eedf}.pill.completed{color:var(--green);background:#e8f3e9}.pill.failed{color:var(--red);background:#fbe8e7}.spin{width:13px;height:13px;border-radius:50%;border:2px solid #dbc7a8;border-top-color:#a96e39;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.progress-details{display:grid;gap:15px;margin:29px 0 18px}.progress-step{display:flex;align-items:center;gap:12px;font-size:14px;color:#81796e}.step-icon{display:grid;place-items:center;width:25px;height:25px;flex-shrink:0;border:1px solid #ded8cf;color:#a19a90;border-radius:50%;font-size:12px}.step-icon.done{background:#e6f1e9;color:#39815a;border-color:#e6f1e9}.step-icon.running{border-color:#ecc4ac;color:var(--accent);background:#f9ede6}.muted{color:#979085}.small-note{font-size:12px;color:#9a948b;line-height:1.65}.summary{font-size:14px;color:#696258;line-height:1.95;margin:22px 0 0;white-space:pre-wrap}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:24px 0}.stat{padding:19px;border:1px solid var(--line);background:#fcfaf6;border-radius:12px}.stat .num{font-family:Georgia,serif;font-size:30px}.stat .label{font-size:12px;margin-top:3px;color:#928a80}.claim-list{display:grid;gap:10px;margin-top:16px}.claim-card{border:1px solid var(--line);border-radius:13px;padding:19px 21px;background:#fffdfa}.claim-top{display:flex;justify-content:space-between;gap:12px;align-items:center}.claim-index{font-size:11px;font-weight:700;letter-spacing:.8px;color:#a49b8e}.verdict{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:700;text-transform:capitalize}.verdict.supports{color:var(--green)}.verdict.contradicts{color:var(--red)}.verdict.uncertain{color:var(--amber)}.claim-text{font-size:14px;line-height:1.8;margin:12px 0 0;word-break:break-word}.result-section-head{display:flex;align-items:center;justify-content:space-between;margin:27px 0 10px}.result-section-head h3{font-size:16px;margin:0}.empty{font-size:13px;color:var(--muted);padding:13px 0}.error{margin-top:15px;border:1px solid #eac7c1;border-radius:11px;background:#fff3f0;padding:13px 15px;font-size:13px;color:#9e493f;line-height:1.6}.divider{height:1px;background:var(--line);margin:24px 0}.hidden{display:none!important}.footer{margin-top:54px;text-align:center;font-size:11px;color:#b1a99c}.claim-meta{margin-top:11px;font-size:11px;color:#9b9489}.claim-detail{display:none;padding-top:13px;margin-top:14px;border-top:1px solid #ede8df;color:#6c655b;line-height:1.75;font-size:13px}.claim-detail.open{display:block}.claim-detail a{color:var(--accent-dark);word-break:break-all}.claim-detail .evidence-item{padding:10px 0;border-bottom:1px solid #eee9e1}.claim-detail .evidence-item:last-child{border-bottom:0}.link-button{border:0;background:none;padding:0;color:var(--accent-dark);font-size:12px;font-weight:700;margin-top:12px}.link-button:hover{text-decoration:underline}
+    @media(max-width:850px){.sidebar{display:none}.topbar{padding:0 24px}.main-content{padding:46px 20px 70px}}@media(max-width:500px){.panel{padding:22px 17px}.compose-footer{padding:13px;flex-wrap:wrap}.compose-hint{order:2;width:100%}.btn.primary{width:100%}.stats{gap:7px}.stat{padding:13px}.stat .num{font-size:26px}textarea{padding:19px}h1{font-size:38px}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark"><span>✦</span></div> Verity</div>
+      <div class="nav-group"><div class="nav-label">Workspace</div><button class="nav active" id="navNew" type="button"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New verification</button><div class="nav" style="cursor:default"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 3v6h6"/><path d="M12 7v5l3 2"/></svg> Research workspace</div></div>
+      <div class="sidebar-bottom">Thoughtful answers deserve<br/>thoughtful verification.<br/><br/>Verity · AI verification prototype</div>
+    </aside>
+    <main>
+      <header class="topbar"><div class="topbar-label">Workspace <span style="margin:0 9px;color:#c3bcb0">/</span> Verify an answer</div><div class="api-state"><i class="state-dot" id="connectionDot"></i><span id="apiStatus">Local API · localhost:8000</span></div></header>
+      <div class="main-content">
+        <div class="eyebrow">AI Answer Verification</div>
+        <h1>Question what you read.<br/>Know what holds up.</h1>
+        <p class="lede">Paste an AI-generated answer below. Verity will identify factual claims, examine available evidence, and assess each claim individually.</p>
+        <form id="verifyForm">
+          <div class="composer">
+            <textarea id="textInput" name="original_text" maxlength="30000" placeholder="Paste the AI-generated answer you want to verify…&#10;&#10;For example: Python was created in 1888. Java was released in 1995." required></textarea>
+            <div class="compose-footer"><div class="compose-hint"><span id="charCount">0</span> characters · English and other languages supported</div><button class="btn primary" id="submitBtn" type="submit">Start verification <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
+          </div>
+        </form>
+        <div class="under-composer"><span>✧</span> Evidence first, conclusions second.</div>
+        <div id="errorBox" class="error hidden" role="alert"></div>
+        <section id="processingPanel" class="panel hidden" aria-live="polite">
+          <div class="panel-head"><div><div class="kicker" id="taskLabel">Task · —</div><h2>Reviewing your answer</h2></div><div class="pill processing" id="progressPill"><span class="spin"></span><span id="progressText">Pending</span></div></div>
+          <div class="progress-details"><div class="progress-step"><span class="step-icon done">✓</span> Task created</div><div class="progress-step"><span class="step-icon running" id="processingIcon">↻</span><span id="processingDescription">Waiting for verification to begin…</span></div></div>
+          <div class="small-note">This page checks the task status every 2 seconds. You can pause polling at any time; verification may continue in the background.</div>
+          <div style="display:flex;gap:8px;margin-top:22px;flex-wrap:wrap"><button id="stopBtn" type="button" class="btn secondary">Stop polling</button><button id="checkNowBtn" type="button" class="btn ghost">Check now</button></div>
+        </section>
+        <section id="resultPanel" class="panel hidden" aria-live="polite">
+          <div class="panel-head"><div><div class="kicker" id="resultTaskLabel">Task · —</div><h2>Verification results</h2></div><div class="pill completed">✓ Completed</div></div>
+          <p class="summary" id="summaryText"></p>
+          <div class="stats"><div class="stat"><div class="num" id="totalCount">0</div><div class="label">Claims reviewed</div></div><div class="stat"><div class="num" id="supportedCount">0</div><div class="label">Supported</div></div><div class="stat"><div class="num" id="contradictedCount">0</div><div class="label">Contradicted</div></div></div>
+          <div class="result-section-head"><h3>Individual claims</h3><span class="small-note">Click to inspect</span></div>
+          <div class="claim-list" id="claimList"></div>
+          <div class="divider"></div><button id="anotherBtn" type="button" class="btn secondary">Verify another answer</button>
+        </section>
+        <div class="footer">Verity · Results are evidence-assisted, not a guarantee of truth.</div>
+      </div>
+    </main>
+  </div>
+<script>
+  'use strict';
+  // Use /api for same-origin hosting; use http://127.0.0.1:8000/api when opened as a local file.
+  const API_BASE = 'http://127.0.0.1:8000/api';
+  const POLL_INTERVAL_MS = 2000;
+  const MAX_POLL_MS = 5 * 60 * 1000;
+  const el = id => document.getElementById(id);
+  let activeTaskId = null;
+  let pollTimer = null;
+  let polling = false;
+  let runToken = 0;
+  let pollStart = 0;
+
+  const input = el('textInput');
+  const submitButton = el('submitBtn');
+  input.addEventListener('input', () => el('charCount').textContent = input.value.length.toLocaleString());
+  function show(element, visible) { element.classList.toggle('hidden', !visible); }
+  function showError(message) { el('errorBox').textContent = message; show(el('errorBox'), true); }
+  function clearError() { show(el('errorBox'), false); el('errorBox').textContent = ''; }
+  function setConnection(ok) { el('connectionDot').classList.toggle('warn', !ok); el('apiStatus').textContent = ok ? 'API connected · localhost:8000' : 'API unavailable · localhost:8000'; }
+  function stopPolling() { polling = false; ++runToken; clearTimeout(pollTimer); pollTimer = null; }
+  function resetView() { stopPolling(); activeTaskId = null; submitButton.disabled = false; show(el('processingPanel'), false); show(el('resultPanel'), false); clearError(); input.focus(); }
+  async function getJson(path, options = {}) {
+    let response;
+    try { response = await fetch(`${API_BASE}${path}`, options); }
+    catch { setConnection(false); throw new Error('Cannot connect to FastAPI. Make sure the backend is running and CORS is configured.'); }
+    setConnection(true);
+    let data;
+    try { data = await response.json(); } catch { throw new Error(`The server did not return valid JSON (HTTP ${response.status}).`); }
+    if (!response.ok) {
+      const detail = data?.detail;
+      throw new Error(typeof detail === 'string' ? detail : `Request failed (HTTP ${response.status})`);
+    }
+    return data;
+  }
+  function updateProgress(status) {
+    const normalized = String(status || '').toLowerCase();
+    el('progressText').textContent = normalized === 'processing' ? 'Processing' : 'Pending';
+    el('processingDescription').textContent = normalized === 'processing' ? 'Extracting claims, researching evidence, and generating verdicts…' : 'Task submitted. Waiting for background processing…';
+  }
+  function preparePolling(taskId) {
+    activeTaskId = taskId; pollStart = performance.now(); polling = true; const token = ++runToken;
+    el('taskLabel').textContent = `Task · #${taskId}`;
+    updateProgress('pending');
+    show(el('resultPanel'), false); show(el('processingPanel'), true); el('stopBtn').textContent = 'Stop polling';
+    submitButton.disabled = true;
+    pollTask(token);
+  }
+  async function pollTask(token) {
+    if (!polling || token !== runToken || activeTaskId === null) return;
+    if (performance.now() - pollStart > MAX_POLL_MS) {
+      stopPolling(); submitButton.disabled = false;
+      showError('Polling stopped after 5 minutes. Verification may still be running in the background. You can check again later using the task ID.');
+      return;
+    }
+    try {
+      const task = await getJson(`/verify/${encodeURIComponent(activeTaskId)}`);
+      if (!polling || token !== runToken) return;
+      const status = String(task.status || '').toLowerCase();
+      if (status === 'completed') {
+        stopPolling(); submitButton.disabled = false; show(el('processingPanel'), false); renderResults(task); return;
+      }
+      if (status === 'failed') {
+        stopPolling(); submitButton.disabled = false; updateProgress('failed');
+        showError(`Task #${activeTaskId} verification failed. Check the FastAPI backend logs.`); return;
+      }
+      if (status !== 'pending' && status !== 'processing') throw new Error(`Unknown task status: ${task.status}`);
+      updateProgress(status);
+    } catch (error) {
+      if (!polling || token !== runToken) return;
+      stopPolling(); submitButton.disabled = false;
+      showError(error.message || 'Failed to check task status'); return;
+    }
+    pollTimer = setTimeout(() => pollTask(token), POLL_INTERVAL_MS);
+  }
+  function verdictInfo(raw) {
+    const verdict = String(raw ?? 'unknown').toLowerCase();
+    if (['supports','supported','true','correct'].includes(verdict)) return {type:'supports', label:'✓ Supported'};
+    if (['contradicts','contradicted','false','incorrect'].includes(verdict)) return {type:'contradicts', label:'✕ Contradicted'};
+    return {type:'uncertain',label:verdict === 'unknown' ? '— Not assessed' : `◌ ${raw}`};
+  }
+  function makeTextElement(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; node.textContent = text; return node; }
+  function renderResults(task) {
+    el('resultTaskLabel').textContent = `Task · #${task.task_id ?? activeTaskId}`;
+    const claims = Array.isArray(task.claims) ? task.claims : [];
+    const supports = claims.filter(c => verdictInfo(c.verdict).type === 'supports').length;
+    const contradicts = claims.filter(c => verdictInfo(c.verdict).type === 'contradicts').length;
+    el('totalCount').textContent = claims.length;
+    el('supportedCount').textContent = supports;
+    el('contradictedCount').textContent = contradicts;
+    el('summaryText').textContent = task.summary || `Verification complete. Reviewed ${claims.length} claims: ${supports} supported and ${contradicts} contradicted. These counts do not represent the probability that the entire answer is true.`;
+    const list = el('claimList'); list.replaceChildren();
+    if (!claims.length) list.appendChild(makeTextElement('p','empty','Verification completed, but no claim details were returned.'));
+    claims.forEach((claim,index) => {
+      const wrapper = document.createElement('div'); wrapper.className = 'claim-card';
+      const header = document.createElement('div'); header.className = 'claim-top';
+      header.appendChild(makeTextElement('span','claim-index', `CLAIM ${String(index+1).padStart(2,'0')}${claim.claim_id != null ? ` · #${claim.claim_id}` : ''}`));
+      const verdict = verdictInfo(claim.verdict); header.appendChild(makeTextElement('span', `verdict ${verdict.type}`, verdict.label));
+      wrapper.appendChild(header);
+      wrapper.appendChild(makeTextElement('div','claim-text',String(claim.claim_text ?? claim.text ?? '(No text available)')));
+      const hasDetails = Boolean(claim.correction || claim.confidence_score != null || (Array.isArray(claim.evidences) && claim.evidences.length));
+      if (hasDetails) {
+        const button = makeTextElement('button','link-button','View available details'); button.type='button';
+        const detail = document.createElement('div'); detail.className='claim-detail';
+        if (claim.correction) detail.appendChild(makeTextElement('p','',`Correction: ${claim.correction}`));
+        if (claim.confidence_score != null) detail.appendChild(makeTextElement('p','',`Model confidence: ${claim.confidence_score} (not a calibrated truth probability)`));
+        if (Array.isArray(claim.evidences)) claim.evidences.forEach(evidence => {
+          const item=document.createElement('div');item.className='evidence-item';
+          item.appendChild(makeTextElement('div','',String(evidence.source_title || 'Evidence source')));
+          if (evidence.evidence_text) item.appendChild(makeTextElement('div','muted',String(evidence.evidence_text)));
+          if (typeof evidence.source_url === 'string' && /^https?:\/\//i.test(evidence.source_url)) {
+            const link=document.createElement('a');link.href=evidence.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=evidence.source_url;item.appendChild(link);
+          }
+          detail.appendChild(item);
+        });
+        button.addEventListener('click',()=>{const open=detail.classList.toggle('open');button.textContent=open?'Hide details':'View available details'});
+        wrapper.appendChild(button);wrapper.appendChild(detail);
+      } else {
+        wrapper.appendChild(makeTextElement('div','claim-meta','Individual evidence details will be available after connecting /api/claims/{claim_id}.'));
+      }
+      list.appendChild(wrapper);
+    });
+    show(el('resultPanel'),true);
+    el('resultPanel').scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  el('verifyForm').addEventListener('submit', async event => {
+    event.preventDefault(); const originalText=input.value.trim(); if (!originalText) {showError('Enter some text to verify.');return;}
+    resetView();submitButton.disabled=true;clearError();
+    try {
+      const task=await getJson('/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({original_text:originalText})});
+      if (task.task_id === undefined || task.task_id === null) throw new Error('POST /verify did not return a task_id. Check the return value of insert_task_id().');
+      preparePolling(task.task_id);
+    } catch(error){submitButton.disabled=false;showError(error.message||'Submission failed');}
+  });
+  el('stopBtn').addEventListener('click',()=>{if(polling){stopPolling();el('stopBtn').textContent='Resume polling';submitButton.disabled=false;el('progressText').textContent='Paused';}else if(activeTaskId!==null){preparePolling(activeTaskId);}});
+  el('checkNowBtn').addEventListener('click',()=>{if(activeTaskId!==null){clearTimeout(pollTimer);if(!polling)preparePolling(activeTaskId);else {const token=runToken;pollTask(token);}}});
+  el('anotherBtn').addEventListener('click',()=>{resetView();input.value='';el('charCount').textContent='0';window.scrollTo({top:0,behavior:'smooth'});});
+  el('navNew').addEventListener('click',()=>{resetView();input.value='';el('charCount').textContent='0';window.scrollTo({top:0,behavior:'smooth'});});
+</script>
+</body>
+</html>
