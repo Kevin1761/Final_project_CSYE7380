@@ -12,8 +12,10 @@ from backend.service.insert_claims_verdict import insert_claims_verdict
 from backend.service.update_task_status import  update_task_status
 from backend.service.query import get_claims_by_task_id
 from practice.database import SessionLocal
-
+from sqlalchemy import select
 from practice.models import VerificationTask
+from practice.models import Evidence
+from practice.models import Claim
 
 router = APIRouter(prefix="/api", tags=["Demo"])
 
@@ -76,14 +78,68 @@ def get_result(task_id: int):
         "claims": get_claims_by_task_id(task_id)
     }
 
-
-
 @router.post("/verifyResult")
 def verify_result(request:getResult):
     return 0
+
+@router.get("/claims/{claim_id}")
+def get_claim_details(claim_id: int):
+
+    with SessionLocal() as session:
+
+        # 1. 查询 Claim
+        claim = session.get(Claim, claim_id)
+
+        if claim is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Claim not found"
+            )
+
+        # 2. 查询对应 Evidence
+        evidences = session.scalars(
+            select(Evidence)
+            .where(Evidence.claim_id == claim_id)
+        ).all()
+
+        # 3. 返回完整详情
+        return {
+            "claim_id": claim.claim_id,
+            "claim_text": claim.claim_text,
+            "verdict": claim.verdict,
+            "evidences": [
+                {
+                    "evidence_id": evidence.evidence_id,
+                    "source_title": evidence.source_title,
+                    "source_url": evidence.source_url,
+                    "evidence_text": evidence.evidence_text,
+                    "relation": evidence.relation
+                }
+                for evidence in evidences
+            ]
+        }
+
+from sqlalchemy import select
+from practice.database import SessionLocal
+from practice.models import VerificationTask
+
+
 @router.get("/history")
 def get_history():
-    return 0
-@router.post("/claims")
-def get_evidence_by_claimId():
-    return 0
+
+    with SessionLocal() as session:
+
+        tasks = session.scalars(
+            select(VerificationTask)
+            .order_by(VerificationTask.created_at.desc())
+        ).all()
+
+        return [
+            {
+                "task_id": task.task_id,
+                "original_text": task.original_text,
+                "status": task.status,
+                "created_at": task.created_at
+            }
+            for task in tasks
+        ]
