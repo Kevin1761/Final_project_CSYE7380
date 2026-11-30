@@ -1,56 +1,49 @@
 """
-Step 1 orchestration.
+Verification orchestration (Steps 1 and 2).
 
 Turns (claim, evidences) into:
   1. per-evidence signals (NLI on the original source, NLI on the LLM quote,
      quote fidelity, number checks) -> stored on the evidence rows;
-  2. a fixed-length feature vector per claim -> input for the Step 2 MLP;
-  3. an interim rule-based verdict + confidence, so the pipeline works end
-     to end before the MLP is trained. Step 2 replaces only this part.
+  2. a fixed-length feature vector per claim (FEATURE_NAMES);
+  3. a verdict + confidence: from the trained MLP (Step 2) when a model file
+     exists, otherwise from the Step 1 rules.
 
 Input evidence dicts use the existing DB field names:
     {"evidence_text": str, "source_url": str | None, "relation": str | None}
 where "relation" is the verdict the LLM produced during web search.
+
+Config: VERDICT_BACKEND = auto (default: MLP if trained, else rules) | rules | mlp
 """
 from __future__ import annotations
 
+import logging
+import os
 from typing import Dict, List, Optional, Tuple
 
-from backend.service.nli_verifier import NLIResult, NLIVerifier, to_relation
 from backend.service.numeric_check import compare_numbers
-from backend.service.source_fetcher import match_source
+from backend.service.source_fetcher import SourceMatch, match_source
+from backend.service.verify_types import FEATURE_NAMES, LABELS, NLIResult, to_relation  # noqa: F401
 
-FEATURE_NAMES: List[str] = [
-    "has_source",        # at least one evidence page fetched
-    "src_entail_max",    # NLI on original page passages
-    "src_contra_max",
-    "quote_entail_max",  # NLI on the LLM-written evidence text
-    "quote_contra_max",
-    "quote_match_max",   # fidelity of LLM quotes to their pages (0 if none fetched)
-    "quote_match_min",
-    "has_numbers",
-    "num_match_ratio",   # best evidence's share of claim numbers matched
-    "num_conflict_frac", # share of evidences with a number conflict
-    "llm_support_frac",  # the existing LLM verdicts, kept as features
-    "llm_contra_frac",
-    "n_evidence",        # min(n, 5) / 5
-]
+log = logging.getLogger(__name__)
+
+VERDICT_BACKEND = os.getenv("VERDICT_BACKEND", "auto").lower()
 
 
-def compute_evidence_signals(
+def assemble_signals(
     claim: str,
-    evidence_text: str,
-    source_url: Optional[str] = None,
-    llm_relation: Optional[str] = None,
+    quote_text: str,
+    quote_nli: NLIResult,
+    src: SourceMatch,
+    src_nli: Optional[NLIResult],
+    llm_relation: Optional[str],
 ) -> Dict:
-    nli = NLIVerifier.get()
+    """Combine already-computed parts into one evidence's signals.
 
-    quote_nli = nli.verify(claim, evidence_text)
-    src = match_source(claim, evidence_text, source_url)
-    src_nli: Optional[NLIResult] = nli.verify_passages(claim, src.candidates) if src.candidates else None
-
+    Pure function (no model calls, no network) so that production and the
+    training-data builder produce identical signals from the same inputs.
+    """
     primary = src_nli or quote_nli  # prefer the original wording when we have it
-    number_text = " ".join(src.candidates) if src.candidates else evidence_text
+    number_text = " ".join(src.candidates) if src.candidates else quote_text
     numbers = compare_numbers(claim, number_text)
 
     relation = to_relation(primary.label)
@@ -70,6 +63,22 @@ def compute_evidence_signals(
         "nli_quote": quote_nli.to_dict(),
         "numeric": numbers.to_dict(),
     }
+
+
+def compute_evidence_signals(
+    claim: str,
+    evidence_text: str,
+    source_url: Optional[str] = None,
+    llm_relation: Optional[str] = None,
+) -> Dict:
+    """Production path: run NLI, fetch the source page, then assemble."""
+    from backend.service.nli_verifier import NLIVerifier  # lazy: keeps torch out of light imports
+
+    nli = NLIVerifier.get()
+    quote_nli = nli.verify(claim, evidence_text)
+    src = match_source(claim, evidence_text, source_url)
+    src_nli = nli.verify_passages(claim, src.candidates) if src.candidates else None
+    return assemble_signals(claim, evidence_text, quote_nli, src, src_nli, llm_relation)
 
 
 def build_features(signals: List[Dict]) -> Dict[str, float]:
@@ -101,7 +110,7 @@ def build_features(signals: List[Dict]) -> Dict[str, float]:
 
 
 def rule_based_verdict(features: Dict[str, float], signals: List[Dict]) -> Tuple[str, float]:
-    """Interim verdict until the Step 2 MLP is trained. Returns (verdict, confidence)."""
+    """Step 1 rules. Fallback when no MLP is trained; also a baseline in evaluation."""
     if not signals:
         return "neutral", 0.0
 
@@ -121,6 +130,21 @@ def rule_based_verdict(features: Dict[str, float], signals: List[Dict]) -> Tuple
     return "neutral", round(1 - max(ent, con), 4)
 
 
+def decide(features: Dict[str, float], signals: List[Dict]) -> Tuple[str, float, str, Optional[Dict]]:
+    """Returns (verdict, confidence, method, class_probs)."""
+    if signals and VERDICT_BACKEND != "rules":
+        from backend.service import mlp_aggregator
+
+        mlp = mlp_aggregator.get()
+        if mlp is not None:
+            verdict, confidence, probs = mlp.predict(features)
+            return verdict, confidence, "mlp", probs
+        if VERDICT_BACKEND == "mlp":
+            log.warning("VERDICT_BACKEND=mlp but no usable model; falling back to rules")
+    verdict, confidence = rule_based_verdict(features, signals)
+    return verdict, confidence, "rules", None
+
+
 def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
     """Main entry point: verify one claim against its evidence list."""
     signals = [
@@ -133,11 +157,12 @@ def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
         for ev in evidences
     ]
     features = build_features(signals)
-    verdict, confidence = rule_based_verdict(features, signals)
+    verdict, confidence, method, probs = decide(features, signals)
     return {
         "verdict": verdict,
         "confidence": confidence,
-        "method": "rules",  # becomes "mlp" in Step 2
+        "method": method,        # "mlp" or "rules"
+        "probs": probs,          # MLP class probabilities, None for rules
         "features": features,
         "evidence_signals": signals,
     }
