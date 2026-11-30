@@ -1,0 +1,19 @@
+# Verity - project dependencies
+# Install: pip install -r requirements.txt
+
+# Original project dependencies
+fastapi
+uvicorn
+sqlalchemy
+openai
+pymysql
+pydantic
+
+# Step 1 dependencies (NLI verification, number checks, source fetching)
+torch>=2.1
+transformers>=4.40
+requests>=2.31
+beautifulsoup4>=4.12
+rapidfuzz>=3.6
+trafilatura>=1.8      # optional, better article text extraction
+# sentencepiece       # only needed if NLI_MODEL_NAME is a DeBERTa-v3 model
