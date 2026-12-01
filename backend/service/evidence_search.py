@@ -2,6 +2,7 @@ import logging
 import time
 from datetime import datetime
 
+from backend.service.llm_review import review_claim
 from backend.service.llm_websearch import retrieve_evidence
 from backend.service.verification_signals import verify_claim
 from backend.service.verify_types import combine_relations
@@ -29,8 +30,10 @@ def evidence_search(claims_record: list) -> claims_judgement:
     """
     For each claim:
       1. retrieve up to MAX_EVIDENCE sources with the LLM web search;
-      2. verify them with NLI + number checks + source lookup + MLP.
-    A failure in either step affects only that claim, never the whole task.
+      2. verify them with NLI + number checks + source lookup + MLP;
+      3. if the MLP is unsure, or the claim is contradicted, let the LLM
+         review the original passages and write a correction.
+    A failure in any step affects only that claim, never the whole task.
     """
     judgements_list = []
     with SessionLocal() as session:
@@ -70,9 +73,33 @@ def evidence_search(claims_record: list) -> claims_judgement:
                     _apply_signals(row, signals)
                 verdict = checked["verdict"]
                 if claim_row is not None:
+                    claim_row.mlp_verdict = checked["verdict"]  # before review, for evaluation
                     claim_row.confidence_score = checked["confidence"]
                     claim_row.features = checked["features"]
                     claim_row.verify_method = checked["method"]
+                    if checked["method"] == "no_evidence":
+                        claim_row.explanation = "No reliable evidence was found for this claim."
+
+                # Step 3: LLM review / repair, only where it is worth the cost
+                passages = [
+                    {"title": ev.source_title, "url": ev.source_url,
+                     "text": signals["source_passage"] or ev.evidence_text}
+                    for ev, signals in zip(items, checked["evidence_signals"])
+                ]
+                try:
+                    reviewed = review_claim(
+                        claim_text, checked["verdict"], checked["confidence"], checked["method"], passages
+                    )
+                except Exception:
+                    log.exception("LLM review failed for claim %s; keeping the MLP verdict", claim_id)
+                    reviewed = None
+                if reviewed is not None:
+                    verdict = reviewed["verdict"]
+                    if claim_row is not None:
+                        claim_row.confidence_score = reviewed["confidence"]
+                        claim_row.verify_method = reviewed["method"]
+                        claim_row.explanation = reviewed["explanation"]
+                        claim_row.correction = reviewed["correction"]
             except Exception:
                 log.exception("Verification failed for claim %s; keeping the LLM verdict", claim_id)
                 for row in rows:

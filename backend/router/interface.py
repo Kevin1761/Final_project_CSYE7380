@@ -95,6 +95,8 @@ def get_claim_details(claim_id: int):
             "verdict": claim.verdict,
             "confidence_score": claim.confidence_score,
             "verify_method": claim.verify_method,
+            "mlp_verdict": claim.mlp_verdict,
+            "explanation": claim.explanation,
             "correction": claim.correction,
             "evidences": [
                 {

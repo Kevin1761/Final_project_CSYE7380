@@ -43,9 +43,13 @@ class Claim(Base):
     start_offset: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_offset: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Step 1
+    # Step 1-2
     features: Mapped[dict | None] = mapped_column(JSON, nullable=True)            # MLP input
-    verify_method: Mapped[str | None] = mapped_column(String(20), nullable=True)  # rules | mlp | llm
+    verify_method: Mapped[str | None] = mapped_column(String(20), nullable=True)  # mlp | rules | llm_review | no_evidence | llm
+
+    # Step 3
+    mlp_verdict: Mapped[str | None] = mapped_column(String(30), nullable=True)    # verdict before LLM review
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)          # why, citing evidence [1], [2]
 
 
 class Evidence(Base):

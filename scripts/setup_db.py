@@ -4,7 +4,8 @@ One-stop database setup. Run from the repo root:
 
 1. creates the database named in DATABASE_URL if it doesn't exist;
 2. creates any missing tables, with all current columns;
-3. adds the Step 1 columns to tables that existed before (runs the migration).
+3. adds newer columns to tables that existed before (runs every file in
+   migrations/, in name order).
 
 Safe to run as many times as you like.
 """
@@ -22,7 +23,7 @@ from sqlalchemy.exc import OperationalError  # noqa: E402
 from practice.database import DATABASE_URL  # noqa: E402
 from practice.models import Base  # noqa: E402
 
-MIGRATION = ROOT / "migrations" / "001_verification_signals.sql"
+MIGRATIONS = sorted((ROOT / "migrations").glob("*.sql"))
 
 
 def create_database(url) -> None:
@@ -54,8 +55,8 @@ def create_database(url) -> None:
     print(f"Database `{url.database}` ready")
 
 
-def migration_statements():
-    for chunk in MIGRATION.read_text(encoding="utf-8").split(";"):
+def migration_statements(path):
+    for chunk in path.read_text(encoding="utf-8").split(";"):
         lines = [l for l in chunk.splitlines() if not l.strip().startswith("--")]
         stmt = "\n".join(lines).strip()
         if stmt:
@@ -72,17 +73,18 @@ def main():
     created = set(inspect(engine).get_table_names()) - before
     print(f"Created tables: {', '.join(sorted(created)) or 'none (all existed)'}")
 
-    # Tables that existed before create_all may lack the Step 1 columns.
-    for stmt in migration_statements():
-        first_line = stmt.splitlines()[0]
-        try:
-            with engine.begin() as conn:
-                conn.exec_driver_sql(stmt)
-            print(f"Migrated: {first_line}")
-        except OperationalError as exc:
-            if "Duplicate column" not in str(exc):
-                raise
-            # columns already there: nothing to do
+    # Tables that existed before create_all may lack newer columns.
+    for path in MIGRATIONS:
+        for stmt in migration_statements(path):
+            first_line = stmt.splitlines()[0]
+            try:
+                with engine.begin() as conn:
+                    conn.exec_driver_sql(stmt)
+                print(f"Migrated ({path.name}): {first_line}")
+            except OperationalError as exc:
+                if "Duplicate column" not in str(exc):
+                    raise
+                # columns already there: nothing to do
 
     insp = inspect(engine)
     for table in ("verification_task", "claim", "evidence"):
