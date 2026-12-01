@@ -39,6 +39,29 @@ def sliding_windows(sentences: List[str], size: int, stride: int = 1) -> List[st
     ]
 
 
+def char_windows(sentences: List[str], min_chars: int, max_chars: int = 1000, step: int = 1) -> List[str]:
+    """Windows that start at a sentence and grow until they reach `min_chars`.
+
+    Unlike fixed sentence counts, this stays meaningful on pages that split
+    into many tiny fragments (tables, lists, navigation), where a "sentence"
+    can be a single date or a lone ".".
+    """
+    windows: List[str] = []
+    n = len(sentences)
+    for i in range(0, n, max(1, step)):
+        parts, length, j = [], 0, i
+        while j < n and length < min_chars:
+            parts.append(sentences[j])
+            length += len(sentences[j]) + 1
+            j += 1
+        window = " ".join(parts)[:max_chars]
+        if not windows or windows[-1] != window:
+            windows.append(window)
+        if j >= n:
+            break  # later windows would be shorter subsets of this one
+    return windows
+
+
 def make_windows(text: str, size: int = 3) -> List[str]:
     """Split text into overlapping windows of up to `size` sentences."""
     return sliding_windows(split_sentences(text), size=size, stride=max(1, size - 1))

@@ -53,3 +53,15 @@ class NLIResult:
 
 
 EMPTY_NLI = NLIResult(entailment=0.0, neutral=1.0, contradiction=0.0, label="neutral", best_window="")
+
+
+def combine_relations(relations) -> str:
+    """One verdict from several per-source relations, ignoring neutral sources.
+
+    Used for the LLM-only baseline (the search model's own judgements), both in
+    production and when building training data, so the two match.
+    """
+    rels = [r for r in relations if r in ("supports", "contradicts")]
+    if not rels:
+        return "neutral"
+    return "contradicts" if rels.count("contradicts") >= rels.count("supports") else "supports"

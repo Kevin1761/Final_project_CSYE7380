@@ -1,0 +1,103 @@
+{
+  "trained_at": "2026-12-01T21:44:39+00:00",
+  "features": [
+    "has_source",
+    "src_entail_max",
+    "src_contra_max",
+    "quote_entail_max",
+    "quote_contra_max",
+    "quote_match_max",
+    "quote_match_min",
+    "has_numbers",
+    "num_match_ratio",
+    "num_conflict_frac",
+    "llm_support_frac",
+    "llm_contra_frac",
+    "n_evidence"
+  ],
+  "hidden": [
+    32,
+    16
+  ],
+  "temperature": 0.9979,
+  "n_train": 4200,
+  "test_synthetic": {
+    "mlp": {
+      "n": 900,
+      "accuracy": 0.7033,
+      "macro_f1": 0.7027
+    },
+    "step1_rules": {
+      "n": 900,
+      "accuracy": 0.5,
+      "macro_f1": 0.4806
+    },
+    "nli_only": {
+      "n": 900,
+      "accuracy": 0.5311,
+      "macro_f1": 0.5283
+    },
+    "llm_only": {
+      "n": 900,
+      "accuracy": 0.6167,
+      "macro_f1": 0.6145
+    },
+    "confusion_matrix_mlp": {
+      "labels": [
+        "supports",
+        "contradicts",
+        "neutral"
+      ],
+      "matrix": [
+        [
+          230,
+          39,
+          31
+        ],
+        [
+          45,
+          209,
+          46
+        ],
+        [
+          68,
+          38,
+          194
+        ]
+      ]
+    },
+    "coverage": [
+      {
+        "threshold": 0.5,
+        "decided_by_mlp": 0.8178,
+        "accuracy_on_decided": 0.7582,
+        "sent_to_llm": 0.1822
+      },
+      {
+        "threshold": 0.6,
+        "decided_by_mlp": 0.6167,
+        "accuracy_on_decided": 0.8162,
+        "sent_to_llm": 0.3833
+      },
+      {
+        "threshold": 0.7,
+        "decided_by_mlp": 0.4544,
+        "accuracy_on_decided": 0.8704,
+        "sent_to_llm": 0.5456
+      },
+      {
+        "threshold": 0.8,
+        "decided_by_mlp": 0.3178,
+        "accuracy_on_decided": 0.9336,
+        "sent_to_llm": 0.6822
+      },
+      {
+        "threshold": 0.9,
+        "decided_by_mlp": 0.1256,
+        "accuracy_on_decided": 0.9646,
+        "sent_to_llm": 0.8744
+      }
+    ]
+  },
+  "test_real": null
+}

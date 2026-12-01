@@ -15,6 +15,10 @@ faithful, and what the LLM itself judged. Those are simulated in simulate().
 Every feature is then computed with the same assemble_signals() and
 build_features() code that production uses, so the two cannot drift apart.
 
+Production retrieves up to 3 sources per claim, so each example also gets
+0 to 2 unrelated "distractor" sources (evidence from other examples), like the
+tangential results a real search returns.
+
 The simulation is an approximation. Fine-tune on real, hand-labelled
 pipeline output afterwards (see scripts/export_features.py).
 """
@@ -38,7 +42,7 @@ from backend.service.verification_signals import (  # noqa: E402
     build_features,
     rule_based_verdict,
 )
-from backend.service.verify_types import FEATURE_NAMES, LABELS, to_relation  # noqa: E402
+from backend.service.verify_types import FEATURE_NAMES, LABELS, combine_relations, to_relation  # noqa: E402
 
 Example = Tuple[str, str, str]  # (claim, evidence, label)
 
@@ -90,10 +94,10 @@ def load_examples(args) -> List[Example]:
     return rows
 
 
-def simulate(claim: str, evidence: str, label: str, rng: random.Random, args):
+def simulate(claim: str, evidence: str, label: str, rng: random.Random, args, allow_fabricated: bool = True) -> Dict:
     """Simulate the production conditions around one (claim, evidence) pair."""
     has_source = rng.random() >= args.p_fetch_fail
-    fabricated = rng.random() < args.p_fabricated
+    fabricated = allow_fabricated and rng.random() < args.p_fabricated
 
     # A fabricating LLM tends to "quote" evidence that just restates the claim.
     quote = claim if fabricated else evidence
@@ -117,7 +121,23 @@ def simulate(claim: str, evidence: str, label: str, rng: random.Random, args):
         src = SourceMatch(fetched=False)
 
     scenario = ("fabricated" if fabricated else "faithful") + ("" if has_source else "_nosource")
-    return quote, llm, src, scenario
+    return {"evidence": evidence, "quote": quote, "llm": llm, "src": src, "scenario": scenario}
+
+
+def simulate_claim(claim: str, evidence: str, label: str, pool: List[str], rng: random.Random, args) -> List[Dict]:
+    """The real evidence plus 0..(max_evidence-1) unrelated distractor sources."""
+    parts = [simulate(claim, evidence, label, rng, args)]
+    for _ in range(rng.randint(0, max(0, args.max_evidence - 1))):
+        distractor = pool[rng.randrange(len(pool))]
+        if distractor != evidence:
+            parts.append(simulate(claim, distractor, "neutral", rng, args, allow_fabricated=False))
+    return parts
+
+
+def nli_only_verdict(primaries) -> str:
+    """Baseline: the single most confident NLI judgement across sources, no number checks."""
+    best = max(primaries, key=lambda r: max(r.entailment, r.contradiction))
+    return to_relation(best.label)
 
 
 def score_all(pairs: List[Tuple[str, str]]) -> Dict[Tuple[str, str], object]:
@@ -147,44 +167,50 @@ def main():
     ap.add_argument("--p-fetch-fail", type=float, default=0.15, help="share of sources that can't be fetched")
     ap.add_argument("--p-fabricated", type=float, default=0.2, help="share of LLM quotes that restate the claim")
     ap.add_argument("--llm-acc", type=float, default=0.75, help="simulated accuracy of the LLM's own verdict")
+    ap.add_argument("--max-evidence", type=int, default=3, help="max sources per claim, as in production")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", default=str(ROOT / "ml" / "data" / "mlp_train.csv"))
     args = ap.parse_args()
 
     examples = load_examples(args)
     rng = random.Random(args.seed)
-    sims = [simulate(c, e, y, rng, args) for c, e, y in examples]
+    pool = [e for _, e, _ in examples]
+    sims = [simulate_claim(c, e, y, pool, rng, args) for c, e, y in examples]
 
     pairs = []
-    for (claim, evidence, _), (quote, _, src, _) in zip(examples, sims):
-        pairs.append((claim, quote))
-        if src.fetched:
-            pairs.append((claim, evidence))
+    for (claim, _, _), parts in zip(examples, sims):
+        for part in parts:
+            pairs.append((claim, part["quote"]))
+            if part["src"].fetched:
+                pairs.append((claim, part["evidence"]))
     print(f"Scoring {len(pairs)} NLI pairs (duplicates are scored once)...")
     nli_results = score_all(pairs)
 
     out_rows = []
-    for (claim, evidence, label), (quote, llm, src, scenario) in zip(examples, sims):
-        quote_nli = nli_results[(claim, quote)]
-        src_nli = nli_results[(claim, evidence)] if src.fetched else None
-        signal = assemble_signals(claim, quote, quote_nli, src, src_nli, llm)
-        feats = build_features([signal])
-        rule_verdict, _ = rule_based_verdict(feats, [signal])
-        primary = src_nli or quote_nli
+    for (claim, evidence, label), parts in zip(examples, sims):
+        signals, primaries = [], []
+        for part in parts:
+            quote_nli = nli_results[(claim, part["quote"])]
+            src_nli = nli_results[(claim, part["evidence"])] if part["src"].fetched else None
+            signals.append(assemble_signals(claim, part["quote"], quote_nli, part["src"], src_nli, part["llm"]))
+            primaries.append(src_nli or quote_nli)
+        feats = build_features(signals)
+        rule_verdict, _ = rule_based_verdict(feats, signals)
         out_rows.append({
             **feats,
             "label": label,
-            "rule_verdict": rule_verdict,              # Step 1 rules baseline
-            "nli_verdict": to_relation(primary.label),  # NLI-only baseline
-            "llm_relation": llm,                       # simulated LLM verdict
-            "scenario": scenario,
+            "rule_verdict": rule_verdict,                                  # Step 1 rules baseline
+            "nli_verdict": nli_only_verdict(primaries),                    # NLI-only baseline
+            "llm_relation": combine_relations([p["llm"] for p in parts]),  # simulated LLM verdict
+            "scenario": parts[0]["scenario"],
+            "n_sources": len(parts),
             "claim": claim,
             "evidence": evidence,
         })
 
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fields = FEATURE_NAMES + ["label", "rule_verdict", "nli_verdict", "llm_relation", "scenario", "claim", "evidence"]
+    fields = FEATURE_NAMES + ["label", "rule_verdict", "nli_verdict", "llm_relation", "scenario", "n_sources", "claim", "evidence"]
     with open(out, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
@@ -193,6 +219,7 @@ def main():
     print(f"\nWrote {len(out_rows)} rows to {out}")
     print("Labels:   ", dict(Counter(r["label"] for r in out_rows)))
     print("Scenarios:", dict(Counter(r["scenario"] for r in out_rows)))
+    print("Sources per claim:", dict(sorted(Counter(r["n_sources"] for r in out_rows).items())))
 
 
 if __name__ == "__main__":

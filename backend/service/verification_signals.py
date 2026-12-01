@@ -47,9 +47,16 @@ def assemble_signals(
     numbers = compare_numbers(claim, number_text)
 
     relation = to_relation(primary.label)
-    # Classic NLI failure: same sentence, different number. If NLI thinks the
-    # passage is about the same fact but the numbers disagree, trust the numbers.
-    if numbers.status == "conflict" and primary.label != "neutral":
+    # Classic NLI failure: same sentence, different number. Trust the numbers
+    # when the passage is clearly about the same fact: either NLI already sees
+    # it as related, or the search model judged this source decisive for the
+    # claim and its quote really comes from the page. (Terse sources such as
+    # tables often look "neutral" to NLI even when they settle the question;
+    # tangential sources that merely contain other numbers are left alone.)
+    search_says_decisive = llm_relation in ("supports", "contradicts")
+    faithful_quote = (src.quote_match or 0.0) >= 0.8
+    about_same_fact = primary.label != "neutral" or (faithful_quote and search_says_decisive)
+    if numbers.status == "conflict" and about_same_fact:
         relation = "contradicts"
 
     return {
@@ -146,22 +153,31 @@ def decide(features: Dict[str, float], signals: List[Dict]) -> Tuple[str, float,
 
 
 def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
-    """Main entry point: verify one claim against its evidence list."""
+    """Main entry point: verify one claim against its evidence list.
+
+    Evidence with empty text is skipped. With no usable evidence at all the
+    verdict is "neutral" with confidence 0, so Step 3 escalates it instead of
+    the MLP guessing confidently from an all-zero feature vector.
+    """
+    usable = [ev for ev in evidences if (ev.get("evidence_text") or "").strip()]
     signals = [
         compute_evidence_signals(
             claim_text,
-            ev.get("evidence_text") or "",
-            ev.get("source_url"),
-            ev.get("relation"),
+            ev["evidence_text"],
+            ev.get("source_url") or None,
+            ev.get("relation") or None,
         )
-        for ev in evidences
+        for ev in usable
     ]
     features = build_features(signals)
-    verdict, confidence, method, probs = decide(features, signals)
+    if signals:
+        verdict, confidence, method, probs = decide(features, signals)
+    else:
+        verdict, confidence, method, probs = "neutral", 0.0, "no_evidence", None
     return {
         "verdict": verdict,
         "confidence": confidence,
-        "method": method,        # "mlp" or "rules"
+        "method": method,        # "mlp" | "rules" | "no_evidence"
         "probs": probs,          # MLP class probabilities, None for rules
         "features": features,
         "evidence_signals": signals,
