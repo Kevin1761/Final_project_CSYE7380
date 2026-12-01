@@ -23,45 +23,19 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from dataclasses import asdict, dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from backend.service.text_utils import make_windows
+from backend.service.verify_types import EMPTY_NLI, NLIResult, to_relation  # noqa: F401 (re-exported)
 
 log = logging.getLogger(__name__)
 
 MODEL_NAME = os.getenv("NLI_MODEL_NAME", "roberta-large-mnli")
 BATCH_SIZE = int(os.getenv("NLI_BATCH_SIZE", "8"))
 WINDOW_SENTENCES = 3
-
-# Map NLI labels to the relation labels already used in the database.
-_TO_RELATION = {
-    "entailment": "supports",
-    "contradiction": "contradicts",
-    "neutral": "neutral",
-}
-
-
-def to_relation(nli_label: str) -> str:
-    return _TO_RELATION.get(nli_label, "neutral")
-
-
-@dataclass
-class NLIResult:
-    entailment: float
-    neutral: float
-    contradiction: float
-    label: str          # "entailment" | "neutral" | "contradiction"
-    best_window: str    # the evidence passage that decided the result
-
-    def to_dict(self) -> Dict:
-        return asdict(self)
-
-
-_EMPTY = NLIResult(entailment=0.0, neutral=1.0, contradiction=0.0, label="neutral", best_window="")
 
 
 class NLIVerifier:
@@ -113,14 +87,13 @@ class NLIVerifier:
         return idx
 
     @torch.inference_mode()
-    def _score(self, premises: List[str], hypothesis: str) -> List[List[float]]:
+    def _score(self, premises: List[str], hypotheses: List[str]) -> List[List[float]]:
         probs: List[List[float]] = []
         with self._infer_lock:
             for start in range(0, len(premises), BATCH_SIZE):
-                batch = premises[start:start + BATCH_SIZE]
                 enc = self.tokenizer(
-                    batch,
-                    [hypothesis] * len(batch),
+                    premises[start:start + BATCH_SIZE],
+                    hypotheses[start:start + BATCH_SIZE],
                     truncation=True,
                     max_length=512,
                     padding=True,
@@ -130,27 +103,37 @@ class NLIVerifier:
                 probs.extend(torch.softmax(logits, dim=-1).cpu().tolist())
         return probs
 
+    def _to_result(self, p: List[float], passage: str) -> NLIResult:
+        label = max(("entailment", "neutral", "contradiction"), key=lambda name: p[self.idx[name]])
+        return NLIResult(
+            entailment=round(p[self.idx["entailment"]], 4),
+            neutral=round(p[self.idx["neutral"]], 4),
+            contradiction=round(p[self.idx["contradiction"]], 4),
+            label=label,
+            best_window=passage,
+        )
+
     def verify_passages(self, claim: str, passages: List[str]) -> NLIResult:
         """Score the claim against each passage; keep the most decisive one."""
         passages = [p for p in passages if p and p.strip()]
         if not claim or not passages:
-            return _EMPTY
-        probs = self._score(passages, claim)
-        e, n, c = self.idx["entailment"], self.idx["neutral"], self.idx["contradiction"]
-
+            return EMPTY_NLI
+        probs = self._score(passages, [claim] * len(passages))
+        e, c = self.idx["entailment"], self.idx["contradiction"]
         best_e = max(range(len(probs)), key=lambda k: probs[k][e])
         best_c = max(range(len(probs)), key=lambda k: probs[k][c])
         k = best_e if probs[best_e][e] >= probs[best_c][c] else best_c
-        p = probs[k]
-        label = max(("entailment", "neutral", "contradiction"), key=lambda name: p[self.idx[name]])
-        return NLIResult(
-            entailment=round(p[e], 4),
-            neutral=round(p[n], 4),
-            contradiction=round(p[c], 4),
-            label=label,
-            best_window=passages[k],
-        )
+        return self._to_result(probs[k], passages[k])
 
     def verify(self, claim: str, evidence_text: str) -> NLIResult:
         """Score the claim against free text (split into windows automatically)."""
         return self.verify_passages(claim, make_windows(evidence_text, size=WINDOW_SENTENCES))
+
+    def verify_pairs(self, pairs: List[Tuple[str, str]]) -> List[NLIResult]:
+        """Batch-score many (claim, passage) pairs at once. Used to build training data."""
+        results: List[NLIResult] = [EMPTY_NLI] * len(pairs)
+        valid = [i for i, (c, p) in enumerate(pairs) if c and p and p.strip()]
+        probs = self._score([pairs[i][1] for i in valid], [pairs[i][0] for i in valid])
+        for i, p in zip(valid, probs):
+            results[i] = self._to_result(p, pairs[i][1])
+        return results

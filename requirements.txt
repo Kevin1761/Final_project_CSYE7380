@@ -17,3 +17,8 @@ beautifulsoup4>=4.12
 rapidfuzz>=3.6
 trafilatura>=1.8      # optional, better article text extraction
 # sentencepiece       # only needed if NLI_MODEL_NAME is a DeBERTa-v3 model
+
+# Step 2 dependencies (MLP aggregator, training data)
+datasets>=2.18        # downloads the VitaminC training data
+scikit-learn>=1.3     # metrics and data splits
+numpy>=1.24
