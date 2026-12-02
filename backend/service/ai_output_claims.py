@@ -21,6 +21,8 @@ from typing import List, Optional
 from openai import OpenAI
 from pydantic import BaseModel
 
+from backend.service.llm_config import llm_call
+
 CLAIM_MODEL = os.getenv("CLAIM_MODEL", "gpt-5-mini")
 
 
@@ -62,7 +64,8 @@ def _get_client() -> OpenAI:
 
 def ai(text: str) -> ClaimList:
     """Extract claims. Keeps the original name and return shape (`.claims[i].claim_text`)."""
-    resp = _get_client().responses.parse(
+    resp = llm_call(
+        _get_client().responses.parse,
         model=CLAIM_MODEL,
         input=text,
         instructions=INSTRUCTIONS,

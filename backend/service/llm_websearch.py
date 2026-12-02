@@ -23,6 +23,8 @@ from typing import List, Literal
 from openai import OpenAI
 from pydantic import BaseModel
 
+from backend.service.llm_config import llm_call
+
 log = logging.getLogger(__name__)
 
 MODEL = os.getenv("EVIDENCE_MODEL", "gpt-5-mini")
@@ -67,7 +69,8 @@ def _get_client() -> OpenAI:
 
 def retrieve_evidence(claim_text: str) -> List[EvidenceItem]:
     """Search the web for evidence on one claim. Returns 0 to MAX_EVIDENCE items."""
-    response = _get_client().responses.parse(
+    response = llm_call(
+        _get_client().responses.parse,
         model=MODEL,
         tools=[{"type": "web_search"}],
         tool_choice="required",

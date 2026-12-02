@@ -22,8 +22,10 @@ import logging
 import os
 from typing import Dict, List, Optional, Tuple
 
+from concurrent.futures import ThreadPoolExecutor
+
 from backend.service.numeric_check import compare_numbers
-from backend.service.source_fetcher import SourceMatch, match_source
+from backend.service.source_fetcher import SourceMatch, fetch_page_text, match_source
 from backend.service.verify_types import FEATURE_NAMES, LABELS, NLIResult, to_relation  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -176,6 +178,14 @@ def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
     the MLP guessing confidently from an all-zero feature vector.
     """
     usable = [ev for ev in evidences if (ev.get("evidence_text") or "").strip()]
+
+    # Fetch all source pages at once instead of one after another; the results
+    # are cached, so compute_evidence_signals below reads them instantly.
+    urls = list({ev["source_url"] for ev in usable if ev.get("kind") != "document" and ev.get("source_url")})
+    if len(urls) > 1:
+        with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+            list(pool.map(fetch_page_text, urls))
+
     signals = [
         compute_document_signals(claim_text, ev["evidence_text"])
         if ev.get("kind") == "document"

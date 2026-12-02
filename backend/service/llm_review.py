@@ -26,6 +26,8 @@ from typing import Dict, List, Literal, Optional
 from openai import OpenAI
 from pydantic import BaseModel
 
+from backend.service.llm_config import llm_call
+
 log = logging.getLogger(__name__)
 
 REVIEW_MODEL = os.getenv("REVIEW_MODEL", "gpt-5-mini")
@@ -107,7 +109,8 @@ def review_claim(
     if not REVIEW_ENABLED or not passages or not (review or repair):
         return None
 
-    response = _get_client().responses.parse(
+    response = llm_call(
+        _get_client().responses.parse,
         model=REVIEW_MODEL,
         instructions=INSTRUCTIONS,
         input=build_prompt(claim_text, passages, repair_only=not review),
