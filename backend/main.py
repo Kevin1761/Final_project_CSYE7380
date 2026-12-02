@@ -1,5 +1,6 @@
 
-
+import logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 from fastapi import FastAPI
 from backend.router.interface import router
 from fastapi.middleware.cors import CORSMiddleware
