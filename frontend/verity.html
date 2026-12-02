@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verity: check AI answers against their sources</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #EEF1F4;
+  --sheet: #FFFFFF;
+  --ink: #1D2733;
+  --muted: #5B6775;
+  --rule: #D5DBE2;
+  --action: #23498C;
+  --action-ink: #FFFFFF;
+  --supports-bg: #D3EFD9; --supports-ink: #1F6B37;
+  --contra-bg: #FBDADA;   --contra-ink: #A3231B;
+  --neutral-bg: #F7EBC4;  --neutral-ink: #7A5A00;
+  --pencil: #C0392B;
+  --focus: #2F6FE4;
+  --ui: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --read: "Literata", Georgia, "Times New Roman", serif;
+  --hand: "Caveat", "Segoe Print", "Bradley Hand", cursive;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #12161B; --sheet: #1A2027; --ink: #E4E8EC; --muted: #9AA5B1; --rule: #2C3540;
+    --action: #8FB0F0; --action-ink: #0E1A2E;
+    --supports-bg: #1F4A2C; --supports-ink: #9FE0B0;
+    --contra-bg: #5A2020;   --contra-ink: #FFB4AE;
+    --neutral-bg: #4D4114;  --neutral-ink: #F2D27A;
+    --pencil: #FF8A7A; --focus: #8FB0F0;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--ui); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+/* ---------- header ---------- */
+.top { display: flex; align-items: baseline; gap: 1.25rem; flex-wrap: wrap; padding: 1.25rem 2rem 0; max-width: 1280px; margin: 0 auto; }
+.brand { font: 600 1.6rem/1 var(--read); letter-spacing: -0.01em; margin: 0; }
+.tagline { color: var(--muted); margin: 0; flex: 1; min-width: 12rem; }
+.tabs { display: flex; gap: 0.25rem; }
+.tab { border: 1px solid var(--rule); background: transparent; padding: 0.45rem 0.9rem; border-radius: 999px; cursor: pointer; color: var(--muted); }
+.tab[aria-selected="true"] { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+
+/* ---------- layout ---------- */
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 1.5rem; max-width: 1280px; margin: 1.25rem auto 3rem; padding: 0 2rem; align-items: start; }
+@media (max-width: 960px) { .workspace { grid-template-columns: 1fr; padding: 0 1rem; } .top { padding: 1rem 1rem 0; } }
+
+.controls { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 1.1rem 1.25rem; }
+.row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.8rem; }
+.row label { color: var(--muted); }
+.choice { display: inline-flex; gap: 0.35rem; align-items: center; color: var(--ink) !important; cursor: pointer; }
+select, input[type="text"] { border: 1px solid var(--rule); background: var(--sheet); border-radius: 6px; padding: 0.4rem 0.55rem; max-width: 100%; }
+input[type="text"] { flex: 1; min-width: 14rem; }
+textarea { width: 100%; min-height: 8.5rem; resize: vertical; border: 1px solid var(--rule); background: var(--sheet); border-radius: 6px; padding: 0.7rem 0.8rem; font: 1rem/1.6 var(--read); }
+.primary { background: var(--action); color: var(--action-ink); border: 0; border-radius: 6px; padding: 0.55rem 1.1rem; font-weight: 600; cursor: pointer; }
+.primary:disabled { opacity: 0.55; cursor: progress; }
+.secondary { background: transparent; border: 1px solid var(--rule); border-radius: 6px; padding: 0.4rem 0.8rem; cursor: pointer; }
+.status { color: var(--muted); min-height: 1.5em; margin: 0.6rem 0 0; }
+.status.error { color: var(--contra-ink); }
+[hidden] { display: none !important; }
+
+/* ---------- the marked-up sheet ---------- */
+.sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 1.75rem 2rem 1.5rem; margin-top: 1.25rem; }
+.sheet h2 { font: 600 1rem/1.3 var(--ui); margin: 0 0 0.2rem; }
+.question { color: var(--muted); margin: 0 0 1rem; }
+.manuscript { font: 1.08rem/2.05 var(--read); max-width: 68ch; margin: 0.75rem 0 1rem; white-space: pre-wrap; }
+.mark { border-radius: 3px; padding: 0.08em 0.1em; cursor: pointer; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.mark.v-supports   { background: var(--supports-bg); }
+.mark.v-contradicts { background: var(--contra-bg); text-decoration: underline wavy var(--contra-ink); text-underline-offset: 0.28em; text-decoration-thickness: 1.5px; }
+.mark.v-neutral    { background: color-mix(in srgb, var(--neutral-bg) 55%, transparent); text-decoration: underline dotted var(--neutral-ink); text-underline-offset: 0.3em; text-decoration-thickness: 2px; }
+.mark.v-pending    { background: transparent; text-decoration: underline dotted var(--muted); }
+.mark[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; }
+.pencil { font: 600 1.32rem/1 var(--hand); color: var(--pencil); margin-left: 0.35em; white-space: normal; }
+
+.legend { display: flex; gap: 1.1rem; flex-wrap: wrap; color: var(--muted); font-size: 0.88rem; border-top: 1px solid var(--rule); padding-top: 0.8rem; }
+.legend span::before { content: ""; display: inline-block; width: 0.9em; height: 0.9em; border-radius: 2px; margin-right: 0.4em; vertical-align: -0.1em; }
+.legend .l-supports::before { background: var(--supports-bg); }
+.legend .l-contradicts::before { background: var(--contra-bg); }
+.legend .l-neutral::before { background: var(--neutral-bg); }
+.note { color: var(--muted); font-size: 0.92rem; }
+.unlocated { margin-top: 0.8rem; }
+.unlocated button { display: block; text-align: left; background: none; border: 0; padding: 0.2rem 0; cursor: pointer; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); }
+
+details.key { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: 0.8rem; }
+details.key summary { cursor: pointer; font-weight: 600; }
+details.key li { margin: 0.25rem 0; }
+.key del { color: var(--muted); }
+.key ins { text-decoration: none; color: var(--pencil); font-weight: 600; }
+
+/* ---------- inspector ---------- */
+.inspector { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 1.1rem 1.25rem; position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
+.inspector h2 { font: 600 1rem/1.3 var(--ui); margin: 0 0 0.6rem; }
+.empty { color: var(--muted); }
+.claim { border-top: 1px solid var(--rule); padding-top: 0.9rem; margin-top: 0.9rem; }
+.claim:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+.claim-text { font: 1rem/1.5 var(--read); margin: 0 0 0.5rem; }
+.verdict { display: inline-block; font-weight: 600; font-size: 0.85rem; border-radius: 999px; padding: 0.1rem 0.6rem; }
+.verdict.v-supports { background: var(--supports-bg); color: var(--supports-ink); }
+.verdict.v-contradicts { background: var(--contra-bg); color: var(--contra-ink); }
+.verdict.v-neutral { background: var(--neutral-bg); color: var(--neutral-ink); }
+.meta { color: var(--muted); font-size: 0.86rem; margin: 0.35rem 0 0.6rem; }
+.explanation { margin: 0.5rem 0; }
+.correction { font: 600 1.3rem/1.2 var(--hand); color: var(--pencil); margin: 0.4rem 0 0.7rem; }
+.evidence { border-left: 3px solid var(--rule); padding: 0.1rem 0 0.1rem 0.75rem; margin: 0.75rem 0; }
+.evidence.r-supports { border-left-color: var(--supports-ink); }
+.evidence.r-contradicts { border-left-color: var(--contra-ink); }
+.evidence.r-neutral { border-left-color: var(--neutral-ink); }
+.source { font-weight: 600; font-size: 0.9rem; word-break: break-word; }
+.source a { color: var(--action); }
+.passage { font: 0.92rem/1.55 var(--read); margin: 0.3rem 0; max-height: 9.5em; overflow: auto; }
+details.signals { font-size: 0.85rem; color: var(--muted); }
+details.signals summary { cursor: pointer; }
+.bars { display: grid; grid-template-columns: 6.5rem 1fr 3rem; gap: 0.25rem 0.5rem; align-items: center; margin: 0.4rem 0; }
+.bar { height: 6px; background: var(--rule); border-radius: 3px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { .mark { transition: outline-color 0.15s; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1 class="brand">Verity</h1>
+  <p class="tagline">Check what an AI wrote against the web or your own documents.</p>
+  <nav class="tabs" role="tablist" aria-label="Mode">
+    <button class="tab" role="tab" id="tab-check" aria-selected="true" aria-controls="panel-check">Check text</button>
+    <button class="tab" role="tab" id="tab-ask" aria-selected="false" aria-controls="panel-ask">Ask a document</button>
+  </nav>
+</header>
+
+<main class="workspace">
+  <section>
+    <div class="controls">
+      <div class="row" id="doc-row">
+        <label for="doc-select">Document</label>
+        <select id="doc-select"><option value="">No documents yet</option></select>
+        <button class="secondary" id="upload-btn" type="button">Upload document</button>
+        <input type="file" id="file-input" accept=".pdf,.txt,.md,.docx" hidden>
+      </div>
+
+      <div id="panel-check" role="tabpanel" aria-labelledby="tab-check">
+        <div class="row" role="radiogroup" aria-label="Check against">
+          <label>Check against</label>
+          <label class="choice"><input type="radio" name="source" value="web" checked> The web</label>
+          <label class="choice"><input type="radio" name="source" value="document"> The selected document</label>
+        </div>
+        <textarea id="text-input" placeholder="Paste an AI-generated answer here." aria-label="Text to check"></textarea>
+        <div class="row" style="margin: 0.8rem 0 0;">
+          <button class="primary" id="check-btn" type="button">Check text</button>
+        </div>
+      </div>
+
+      <div id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden>
+        <div class="row">
+          <input type="text" id="question-input" placeholder="Ask something about the selected document" aria-label="Question">
+        </div>
+        <div class="row" role="radiogroup" aria-label="How to answer">
+          <label class="choice"><input type="radio" name="mode" value="rag" checked> Answer from the document</label>
+          <label class="choice"><input type="radio" name="mode" value="perturbed"> Answer with two planted errors</label>
+        </div>
+        <div class="row" style="margin: 0;">
+          <button class="primary" id="ask-btn" type="button">Ask and check</button>
+        </div>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </div>
+
+    <article class="sheet" id="sheet" hidden>
+      <h2 id="sheet-title">Checked text</h2>
+      <p class="question" id="sheet-question" hidden></p>
+      <div class="manuscript" id="manuscript"></div>
+      <p class="note" id="summary" hidden></p>
+      <div class="unlocated" id="unlocated" hidden></div>
+      <div class="legend" aria-label="Legend">
+        <span class="l-supports">Supported</span>
+        <span class="l-contradicts">Contradicted, with correction</span>
+        <span class="l-neutral">Not enough evidence</span>
+      </div>
+      <details class="key" id="answer-key" hidden>
+        <summary>Show the planted errors</summary>
+        <ul id="answer-key-list"></ul>
+      </details>
+    </article>
+  </section>
+
+  <aside class="inspector" aria-label="Claim details">
+    <h2>Evidence</h2>
+    <div id="inspector-body"><p class="empty">Select a highlighted sentence to see the evidence behind its verdict.</p></div>
+  </aside>
+</main>
+
+<script>
+const API = location.protocol.startsWith("http") ? "" : "http://127.0.0.1:8000";
+const $ = (id) => document.getElementById(id);
+const VERDICT = {
+  supports:    { label: "Supported",            rank: 1 },
+  neutral:     { label: "Not enough evidence",  rank: 2 },
+  contradicts: { label: "Contradicted",         rank: 3 },
+};
+const METHOD = {
+  mlp: "decided by the verification model",
+  rules: "decided by fallback rules",
+  llm_review: "reviewed by the LLM",
+  no_evidence: "no evidence found",
+  llm: "search model’s verdict only",
+};
+const POLL_MS = 2000, POLL_LIMIT_MS = 10 * 60 * 1000;
+let busy = false;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function setStatus(msg, isError = false) {
+  const el = $("status"); el.textContent = msg; el.classList.toggle("error", isError);
+}
+async function api(path, options = {}) {
+  const res = await fetch(API + path, options);
+  let body = null;
+  try { body = await res.json(); } catch (_) { /* empty body */ }
+  if (!res.ok) {
+    const detail = body && body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : res.statusText;
+    throw new Error(detail || `Request failed (${res.status})`);
+  }
+  return body;
+}
+function setBusy(on) {
+  busy = on;
+  $("check-btn").disabled = on; $("ask-btn").disabled = on; $("upload-btn").disabled = on;
+}
+
+/* ---------- tabs ---------- */
+function showTab(which) {
+  const ask = which === "ask";
+  $("tab-check").setAttribute("aria-selected", String(!ask));
+  $("tab-ask").setAttribute("aria-selected", String(ask));
+  $("panel-check").hidden = ask;
+  $("panel-ask").hidden = !ask;
+}
+$("tab-check").onclick = () => showTab("check");
+$("tab-ask").onclick = () => showTab("ask");
+
+/* ---------- documents ---------- */
+async function loadDocuments(selectId) {
+  try {
+    const docs = await api("/api/documents");
+    const sel = $("doc-select");
+    sel.innerHTML = docs.length
+      ? docs.map((d) => `<option value="${d.document_id}">${esc(d.filename)}${d.n_pages ? ` (${d.n_pages} pages)` : ""}</option>`).join("")
+      : `<option value="">No documents yet</option>`;
+    if (selectId) sel.value = String(selectId);
+  } catch (e) {
+    setStatus(`Could not load documents: ${e.message}. Is the backend running?`, true);
+  }
+}
+$("upload-btn").onclick = () => $("file-input").click();
+$("file-input").onchange = async (ev) => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const form = new FormData(); form.append("file", file);
+  setBusy(true);
+  setStatus(`Reading and indexing ${file.name}… The first upload also downloads the search models.`);
+  try {
+    const doc = await api("/api/documents", { method: "POST", body: form });
+    await loadDocuments(doc.document_id);
+    setStatus(`Added ${doc.filename}: ${doc.n_chunks} passages indexed.`);
+  } catch (e) {
+    setStatus(`Upload failed: ${e.message}`, true);
+  } finally {
+    setBusy(false); ev.target.value = "";
+  }
+};
+function selectedDocument() {
+  const v = $("doc-select").value;
+  return v ? Number(v) : null;
+}
+
+/* ---------- run a check ---------- */
+async function waitForTask(taskId) {
+  const started = Date.now();
+  while (Date.now() - started < POLL_LIMIT_MS) {
+    const secs = Math.round((Date.now() - started) / 1000);
+    setStatus(`Checking… ${secs}s. Each claim is searched, read and verified, which can take a minute or two.`);
+    const task = await api(`/api/verify/${taskId}`);
+    if (task.status === "completed") return task;
+    if (task.status === "failed") throw new Error("The check failed. The backend log shows why.");
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+  throw new Error("The check is taking longer than 10 minutes. It may have been interrupted; try again.");
+}
+
+$("check-btn").onclick = async () => {
+  if (busy) return;
+  const text = $("text-input").value.trim();
+  if (!text) { setStatus("Paste some text to check first.", true); return; }
+  const useDoc = document.querySelector('input[name="source"]:checked').value === "document";
+  const documentId = useDoc ? selectedDocument() : null;
+  if (useDoc && !documentId) { setStatus("Upload or select a document to check against.", true); return; }
+  setBusy(true);
+  try {
+    const { task_id } = await api("/api/verify", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ original_text: text, document_id: documentId }),
+    });
+    const task = await waitForTask(task_id);
+    showResult(task, { title: useDoc ? `Checked against ${$("doc-select").selectedOptions[0].text}` : "Checked against the web" });
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally { setBusy(false); }
+};
+
+$("ask-btn").onclick = async () => {
+  if (busy) return;
+  const question = $("question-input").value.trim();
+  const documentId = selectedDocument();
+  if (!documentId) { setStatus("Upload or select a document first.", true); return; }
+  if (!question) { setStatus("Type a question about the document.", true); return; }
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  setBusy(true);
+  setStatus("Writing an answer from the document…");
+  try {
+    const ask = await api("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document_id: documentId, question, mode }),
+    });
+    const task = await waitForTask(ask.task_id);
+    showResult(task, { title: mode === "perturbed" ? "Answer with two planted errors" : "Answer from the document", question, planted: ask.planted_errors });
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally { setBusy(false); }
+};
+
+/* ---------- render the marked-up text ---------- */
+function groupSpans(claims) {
+  const located = claims
+    .filter((c) => Number.isInteger(c.start_offset) && Number.isInteger(c.end_offset) && c.end_offset > c.start_offset)
+    .sort((a, b) => a.start_offset - b.start_offset || b.end_offset - a.end_offset);
+  const groups = [];
+  for (const c of located) {
+    const last = groups[groups.length - 1];
+    if (last && c.start_offset < last.end) {        // overlapping: one highlight, several claims
+      last.end = Math.max(last.end, c.end_offset); last.claims.push(c);
+    } else {
+      groups.push({ start: c.start_offset, end: c.end_offset, claims: [c] });
+    }
+  }
+  for (const g of groups) {
+    g.verdict = g.claims.reduce((worst, c) => (VERDICT[c.verdict]?.rank || 0) > (VERDICT[worst]?.rank || 0) ? c.verdict : worst, null) || "pending";
+  }
+  return groups;
+}
+
+// The part of a correction that actually changed: trim the words it shares with
+// the claim at both ends. "...revenue of $1,942 million." corrected to
+// "...revenue of $1,842 million." becomes "$1,842". Long rewrites stay whole.
+function correctionFragment(claim, correction) {
+  const a = String(claim || "").trim().split(/\s+/), b = String(correction || "").trim().split(/\s+/);
+  const same = (x, y) => x.replace(/[.,;:!?]+$/, "") === y.replace(/[.,;:!?]+$/, "");
+  let start = 0;
+  while (start < a.length && start < b.length && same(a[start], b[start])) start++;
+  let endA = a.length, endB = b.length;
+  while (endA > start && endB > start && same(a[endA - 1], b[endB - 1])) { endA--; endB--; }
+  const changed = b.slice(start, endB).join(" ").replace(/[.,;:]$/, "");
+  return changed && endB - start <= 8 ? changed : correction;
+}
+
+let currentGroups = [];
+function showResult(task, { title, question, planted }) {
+  // Offsets are Python indices, i.e. Unicode code points; Array.from splits the same way.
+  const chars = Array.from(task.text || "");
+  currentGroups = groupSpans(task.claims || []);
+  let html = "", pos = 0;
+  currentGroups.forEach((g, i) => {
+    html += esc(chars.slice(pos, g.start).join(""));
+    const label = VERDICT[g.verdict]?.label || "Not checked";
+    html += `<span class="mark v-${g.verdict}" role="button" tabindex="0" data-group="${i}" aria-pressed="false" aria-label="${esc(label)}: show evidence">${esc(chars.slice(g.start, g.end).join(""))}</span>`;
+    for (const c of g.claims) {
+      if (c.verdict === "contradicts" && c.correction) {
+        html += `<span class="pencil" title="${esc(c.correction)}">${esc(correctionFragment(c.claim_text, c.correction))}</span>`;
+      }
+    }
+    pos = g.end;
+  });
+  html += esc(chars.slice(pos).join(""));
+
+  $("sheet-title").textContent = title;
+  $("sheet-question").hidden = !question;
+  $("sheet-question").textContent = question ? `Question: ${question}` : "";
+  $("manuscript").innerHTML = html;
+
+  const claims = task.claims || [];
+  $("summary").hidden = !!claims.length;
+  $("summary").textContent = task.summary || "No checkable facts found in this text.";
+  const unlocated = claims.filter((c) => !Number.isInteger(c.start_offset));
+  $("unlocated").hidden = !unlocated.length;
+  $("unlocated").innerHTML = unlocated.length
+    ? `<p class="note">Claims that could not be matched to a sentence:</p>` +
+      unlocated.map((c) => `<button type="button" data-claim="${c.claim_id}">${esc(VERDICT[c.verdict]?.label || "")}: ${esc(c.claim_text)}</button>`).join("")
+    : "";
+
+  $("answer-key").hidden = !(planted && planted.length);
+  $("answer-key").open = false;
+  $("answer-key-list").innerHTML = (planted || []).map((p) => `<li><del>${esc(p.original)}</del> changed to <ins>${esc(p.altered)}</ins></li>`).join("");
+
+  $("sheet").hidden = false;
+  $("inspector-body").innerHTML = `<p class="empty">Select a highlighted sentence to see the evidence behind its verdict.</p>`;
+  const counts = claims.reduce((acc, c) => { acc[c.verdict] = (acc[c.verdict] || 0) + 1; return acc; }, {});
+  setStatus(claims.length
+    ? `Checked ${claims.length} claim${claims.length > 1 ? "s" : ""}: ${counts.supports || 0} supported, ${counts.contradicts || 0} contradicted, ${counts.neutral || 0} without enough evidence.`
+    : "Done. Nothing in this text could be checked.");
+}
+
+$("manuscript").addEventListener("click", (e) => { const m = e.target.closest(".mark"); if (m) selectGroup(Number(m.dataset.group)); });
+$("manuscript").addEventListener("keydown", (e) => {
+  const m = e.target.closest(".mark");
+  if (m && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectGroup(Number(m.dataset.group)); }
+});
+$("unlocated").addEventListener("click", (e) => { const b = e.target.closest("button[data-claim]"); if (b) inspect([Number(b.dataset.claim)]); });
+
+function selectGroup(i) {
+  document.querySelectorAll(".mark").forEach((m) => m.setAttribute("aria-pressed", String(Number(m.dataset.group) === i)));
+  inspect(currentGroups[i].claims.map((c) => c.claim_id));
+  // On narrow screens the evidence panel sits below the text: bring it into view.
+  if (window.matchMedia("(max-width: 960px)").matches) {
+    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelector(".inspector").scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  }
+}
+
+/* ---------- inspector ---------- */
+async function inspect(claimIds) {
+  const body = $("inspector-body");
+  body.innerHTML = `<p class="empty">Loading evidence…</p>`;
+  try {
+    const details = await Promise.all(claimIds.map((id) => api(`/api/claims/${id}`)));
+    body.innerHTML = details.map(renderClaim).join("");
+  } catch (e) {
+    body.innerHTML = `<p class="status error">Could not load the evidence: ${esc(e.message)}</p>`;
+  }
+}
+
+function pct(x) { return x == null ? "–" : `${Math.round(x * 100)}%`; }
+function bar(label, value) {
+  return `<span>${label}</span><span class="bar"><i style="width:${Math.round((value || 0) * 100)}%"></i></span><span>${pct(value)}</span>`;
+}
+const NUMBERS = { match: "numbers match", conflict: "numbers conflict", not_found: "numbers not found in source", no_numbers: "no numbers to compare" };
+
+function renderClaim(c) {
+  const v = VERDICT[c.verdict] ? c.verdict : "neutral";
+  const meta = [c.confidence_score != null ? `confidence ${pct(c.confidence_score)}` : null, METHOD[c.verify_method]].filter(Boolean).join(", ");
+  const evidence = (c.evidences || []).map((e) => {
+    const r = VERDICT[e.relation] ? e.relation : "neutral";
+    const where = e.source_url
+      ? `<a href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer">${esc(e.source_title || e.source_url)}</a>`
+      : esc(e.source_title || "Uploaded document");
+    const signals = [
+      e.nli && e.nli.entailment != null ? bar("Entailment", e.nli.entailment) + bar("Contradiction", e.nli.contradiction) : "",
+      e.quote_match != null ? bar("Quote matches source", e.quote_match) : "",
+    ].join("");
+    return `<div class="evidence r-${r}">
+      <div class="source">${where}</div>
+      <p class="passage">${esc(e.source_passage || e.evidence_text)}</p>
+      <details class="signals"><summary>${esc([VERDICT[r].label, NUMBERS[e.numeric_status], e.llm_relation ? `search model said ${e.llm_relation}` : null].filter(Boolean).join("; "))}</summary>
+        <div class="bars">${signals}</div>
+      </details>
+    </div>`;
+  }).join("");
+  return `<div class="claim">
+    <p class="claim-text">${esc(c.claim_text)}</p>
+    <span class="verdict v-${v}">${esc(VERDICT[v].label)}</span>
+    <p class="meta">${esc(meta)}</p>
+    ${c.correction ? `<p class="correction">${esc(c.correction)}</p>` : ""}
+    ${c.explanation ? `<p class="explanation">${esc(c.explanation)}</p>` : ""}
+    ${evidence || `<p class="empty">No sources were found for this claim.</p>`}
+  </div>`;
+}
+
+loadDocuments();
+</script>
+</body>
+</html>

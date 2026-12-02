@@ -1,44 +1,104 @@
+"""
+Evidence retrieval with OpenAI web search.
+
+Changes from the original version:
+- The prompt asked for multiple sources and "an empty list when nothing is
+  found", but the output schema was a single evidence object. When the model
+  wanted to return a list (or nothing) it had nowhere to put it, producing rows
+  like source_title="EVIDENCE_LIST" with every other field empty. The schema
+  is now a list.
+- evidence_text must be copied word for word from the page, so the
+  verification layer can check it against the real source (quote_match).
+- retrieved_at is no longer asked of the model: it cannot know the actual
+  retrieval time and would make one up. evidence_search sets it instead.
+
+Config: EVIDENCE_MODEL (default gpt-5-mini), MAX_EVIDENCE (default 3).
+"""
+from __future__ import annotations
+
+import logging
+import os
+from typing import List, Literal
+
 from openai import OpenAI
-from backend.vo.obj import check_result,result
-from backend.vo.obj import claim_text
+from pydantic import BaseModel
+
+log = logging.getLogger(__name__)
+
+MODEL = os.getenv("EVIDENCE_MODEL", "gpt-5-mini")
+MAX_EVIDENCE = int(os.getenv("MAX_EVIDENCE", "3"))
 
 
-def retrieve_evidence(claim_text: str):
-    client = OpenAI()
-    response = client.responses.parse(
-        model="gpt-5-mini",
-        tools=[
-            {"type": "web_search"}
-        ],
+class EvidenceItem(BaseModel):
+    source_title: str
+    source_url: str
+    evidence_text: str
+    relation: Literal["supports", "contradicts", "neutral"]
+
+
+class EvidenceList(BaseModel):
+    evidences: List[EvidenceItem]
+
+
+INSTRUCTIONS = f"""You are an evidence retrieval assistant for a fact-checking system.
+Search the web for evidence about the claim you are given, then return up to {MAX_EVIDENCE} sources.
+
+For each source:
+- source_title: the title of the page.
+- source_url: the exact URL of the page you read. Never invent or guess a URL.
+- evidence_text: 1 to 3 sentences copied word for word from that page: the passage most relevant to the claim, including the specific names, numbers and dates it states. Do not paraphrase, summarize or translate.
+- relation: "supports" if the passage confirms the claim, "contradicts" if it shows the claim is wrong, "neutral" if it is related but does not settle it.
+
+Rules:
+- Prefer official sources, reference works, academic and reputable news sites.
+- Use only what the search results actually say, never your own knowledge.
+- Each source must be a different page.
+- If you find no reliable evidence, return an empty list."""
+
+_client: OpenAI | None = None
+
+
+def _get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        _client = OpenAI()  # reads OPENAI_API_KEY
+    return _client
+
+
+def retrieve_evidence(claim_text: str) -> List[EvidenceItem]:
+    """Search the web for evidence on one claim. Returns 0 to MAX_EVIDENCE items."""
+    response = _get_client().responses.parse(
+        model=MODEL,
+        tools=[{"type": "web_search"}],
         tool_choice="required",
-        input=claim_text,
-        instructions=(
-            "You are an evidence retrieval assistant for a fact-checking system.\n"
-
-            "Search the web for reliable evidence relevant to the given factual claim.\n"
-
-            "For each evidence source, return the following fields:\n"
-            "1. source_title: The webpage or document title (string).\n"
-            "2. source_url: The actual source URL (string).\n"
-            "3. evidence_text: A relevant factual excerpt from the source (string).\n"
-            "4. relation: One of 'supports', 'contradicts', or 'neutral'.\n"
-            "5. retrieved_at: The actual retrieval timestamp in ISO 8601 format.\n"
-
-            "Rules:\n"
-            "- Search specifically for the provided claim.\n"
-            "- Prefer official documentation, academic sources, and reputable websites.\n"
-            "- Return multiple relevant sources when available.\n"
-            "- Do not invent URLs, source titles, quotations, or evidence.\n"
-            "- Do not treat the model's own knowledge as external evidence.\n"
-            "- Use only evidence obtained from actual search results.\n"
-            "- Keep relation as a short category, not a detailed explanation.\n"
-            "- If no reliable evidence is found, return an empty evidence list.\n"
-        )
-        ,
-        text_format=result
+        input=f"Claim to fact-check: {claim_text}",
+        instructions=INSTRUCTIONS,
+        text_format=EvidenceList,
     )
+    parsed = response.output_parsed
+    if parsed is None:
+        log.warning("No parsable evidence returned for claim %r", claim_text)
+        return []
 
-    return response.output_parsed
-#obj=retrieve_evidence("python was created in 1888")
-#print(type(obj))
-#print(obj)
+    items: List[EvidenceItem] = []
+    seen = set()
+    for ev in parsed.evidences:
+        text, url = ev.evidence_text.strip(), ev.source_url.strip()
+        if not text or (url, text) in seen:
+            continue
+        seen.add((url, text))
+        items.append(EvidenceItem(
+            source_title=ev.source_title.strip()[:255],  # DB column is VARCHAR(255)
+            source_url=url,
+            evidence_text=text,
+            relation=ev.relation,
+        ))
+        if len(items) >= MAX_EVIDENCE:
+            break
+    return items
+
+
+if __name__ == "__main__":
+    # Manual test: python -m backend.service.llm_websearch
+    for item in retrieve_evidence("Python was first released in 1999."):
+        print(item.model_dump())

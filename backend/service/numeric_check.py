@@ -6,6 +6,9 @@ often still scores as entailment because the two sentences are otherwise
 identical. This module catches those cases with plain rules.
 
 Supports English and Chinese magnitudes (million / billion / 万 / 亿 ...).
+Day-of-month numbers ("December 31", "31 December") are recognised as dates
+and only compared with other days.
+
 Known limits: Chinese numerals (百分之十八), number ranges and units such as
 kg or km are not interpreted.
 """
@@ -33,10 +36,31 @@ _NUM_RE = re.compile(
 )
 
 
+_MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+    r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
+)
+# Day-of-month numbers ("December 31", "31 December", "March 3rd") are dates,
+# not amounts: compared with other days only, never with revenue figures.
+_DAY_RE = re.compile(
+    rf"\b{_MONTH}\s+(?P<d1>\d{{1,2}})(?:st|nd|rd|th)?\b"
+    rf"|\b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}",
+    re.IGNORECASE,
+)
+
+
+def _day_spans(text: str):
+    spans = set()
+    for m in _DAY_RE.finditer(text):
+        group = "d1" if m.group("d1") else "d2"
+        spans.add(m.start(group))
+    return spans
+
+
 @dataclass
 class Quantity:
     value: float
-    kind: str        # "percent" | "year" | "number"
+    kind: str        # "percent" | "year" | "day" | "number"
     raw: str
     step: float      # resolution of the stated number, e.g. 3.2 billion -> 0.1 billion
 
@@ -62,6 +86,7 @@ class NumericCheck:
 def extract_quantities(text: str) -> List[Quantity]:
     text = text or ""
     out: List[Quantity] = []
+    day_starts = _day_spans(text)
     for m in _NUM_RE.finditer(text):
         unit = re.sub(r"\s+", " ", (m.group("unit") or "").strip().lower())
         end = m.end()
@@ -74,7 +99,9 @@ def extract_quantities(text: str) -> List[Quantity]:
         value = float(int_part.replace(",", "") + dec)
         step = 10.0 ** -(len(dec) - 1) if dec else 1.0
 
-        if unit in _PERCENT_UNITS or unit.startswith("percentage point"):
+        if m.start() in day_starts and not unit and not dec:
+            kind = "day"
+        elif unit in _PERCENT_UNITS or unit.startswith("percentage point"):
             kind = "percent"
         elif unit in _MAGNITUDE:
             value *= _MAGNITUDE[unit]
@@ -89,7 +116,7 @@ def extract_quantities(text: str) -> List[Quantity]:
 
 
 def _close(claim_q: Quantity, ev_q: Quantity) -> bool:
-    if claim_q.kind == "year":
+    if claim_q.kind in ("year", "day"):
         return abs(claim_q.value - ev_q.value) < 0.5
     # Allow for rounding: "3.2 billion" should match "3,214 million".
     tol = max(0.5 * max(claim_q.step, ev_q.step), 0.005 * abs(claim_q.value))

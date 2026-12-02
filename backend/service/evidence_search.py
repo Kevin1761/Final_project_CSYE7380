@@ -1,18 +1,45 @@
 import logging
+import os
 import time
+from datetime import datetime
+from typing import Dict, List, Optional
 
+from backend.service.llm_review import review_claim
 from backend.service.llm_websearch import retrieve_evidence
 from backend.service.verification_signals import verify_claim
+from backend.service.verify_types import combine_relations
 from backend.vo.obj import claims_id_verification, claims_judgement
 from practice.database import SessionLocal
 from practice.models import Claim, Evidence
 
 log = logging.getLogger(__name__)
 
+MAX_DOC_EVIDENCE = int(os.getenv("MAX_DOC_EVIDENCE", "3"))
+
+
+def _web_items(claim_text: str) -> List[Dict]:
+    return [
+        {"kind": "web", "source_title": ev.source_title, "source_url": ev.source_url,
+         "evidence_text": ev.evidence_text, "relation": ev.relation, "chunk_id": None, "page": None}
+        for ev in retrieve_evidence(claim_text)
+    ]
+
+
+def _document_items(document_id: int, claim_text: str) -> List[Dict]:
+    from backend.service import doc_store  # lazy: loads embedding models on first use
+
+    items = []
+    for hit in doc_store.search(document_id, claim_text, top_k=MAX_DOC_EVIDENCE):
+        title = f"{hit['filename']}, page {hit['page']}" if hit["page"] else hit["filename"]
+        items.append({"kind": "document", "source_title": title[:255], "source_url": None,
+                      "evidence_text": hit["text"], "relation": None,
+                      "chunk_id": hit["chunk_id"], "page": hit["page"]})
+    return items
+
 
 def _apply_signals(evidence: Evidence, signals: dict) -> None:
-    """Write Step 1 signals onto an evidence row."""
-    evidence.llm_relation = evidence.relation  # keep the LLM's own verdict (feature + baseline)
+    """Write verification signals onto an evidence row."""
+    evidence.llm_relation = evidence.relation  # the LLM's own verdict (None for documents)
     evidence.relation = signals["relation"]    # verdict from NLI + number checks
     evidence.source_passage = signals["source_passage"]
     evidence.quote_match = signals["quote_match"]
@@ -23,13 +50,15 @@ def _apply_signals(evidence: Evidence, signals: dict) -> None:
     evidence.numeric_status = signals["numeric"]["status"]
 
 
-def evidence_search(claims_record: list) -> claims_judgement:
+def evidence_search(claims_record: list, document_id: Optional[int] = None) -> claims_judgement:
     """
     For each claim:
-      1. retrieve evidence with the LLM web search (existing step);
-      2. verify it with NLI + number checks + source lookup (Step 1).
-    If Step 1 fails for a claim, the LLM's verdict is kept so the task
-    still completes.
+      1. retrieve evidence: from the uploaded document when document_id is
+         given (Step 4), otherwise with the LLM web search;
+      2. verify it with NLI + number checks + source lookup + MLP;
+      3. if the MLP is unsure, or the claim is contradicted, let the LLM
+         review the original passages and write a correction.
+    A failure in any step affects only that claim, never the whole task.
     """
     judgements_list = []
     with SessionLocal() as session:
@@ -37,34 +66,72 @@ def evidence_search(claims_record: list) -> claims_judgement:
             claim_id = claim["claim_id"]
             claim_text = claim["claim_text"]
 
-            result = retrieve_evidence(claim_text)
-            evidence = Evidence(
-                claim_id=claim_id,
-                source_title=result.source_title,
-                source_url=result.source_url,
-                evidence_text=result.evidence_text,
-                relation=result.relation,
-                retrieved_at=result.retrieved_at,
-            )
-            session.add(evidence)
+            try:
+                items = _document_items(document_id, claim_text) if document_id else _web_items(claim_text)
+            except Exception:
+                log.exception("Evidence retrieval failed for claim %s", claim_id)
+                items = []
 
-            verdict = result.relation
+            now = datetime.now()
+            rows = [
+                Evidence(
+                    claim_id=claim_id,
+                    source_title=it["source_title"] or None,
+                    source_url=it["source_url"] or None,
+                    evidence_text=it["evidence_text"],
+                    relation=it["relation"],
+                    retrieved_at=now,
+                    chunk_id=it["chunk_id"],
+                    page=it["page"],
+                )
+                for it in items
+            ]
+            session.add_all(rows)
+
+            verdict = combine_relations([it["relation"] for it in items])  # LLM-only fallback
             claim_row = session.get(Claim, claim_id)
             try:
-                checked = verify_claim(claim_text, [{
-                    "evidence_text": result.evidence_text,
-                    "source_url": result.source_url,
-                    "relation": result.relation,
-                }])
-                _apply_signals(evidence, checked["evidence_signals"][0])
+                checked = verify_claim(claim_text, [
+                    {"evidence_text": it["evidence_text"], "source_url": it["source_url"],
+                     "relation": it["relation"], "kind": it["kind"]}
+                    for it in items
+                ])
+                # empty items are dropped upstream, so signals line up with rows
+                for row, signals in zip(rows, checked["evidence_signals"]):
+                    _apply_signals(row, signals)
                 verdict = checked["verdict"]
                 if claim_row is not None:
+                    claim_row.mlp_verdict = checked["verdict"]  # before review, for evaluation
                     claim_row.confidence_score = checked["confidence"]
                     claim_row.features = checked["features"]
                     claim_row.verify_method = checked["method"]
+                    if checked["method"] == "no_evidence":
+                        claim_row.explanation = "No reliable evidence was found for this claim."
+
+                # Step 3: LLM review / repair, only where it is worth the cost
+                passages = [
+                    {"title": it["source_title"], "url": it["source_url"],
+                     "text": signals["source_passage"] or it["evidence_text"]}
+                    for it, signals in zip(items, checked["evidence_signals"])
+                ]
+                try:
+                    reviewed = review_claim(
+                        claim_text, checked["verdict"], checked["confidence"], checked["method"], passages
+                    )
+                except Exception:
+                    log.exception("LLM review failed for claim %s; keeping the MLP verdict", claim_id)
+                    reviewed = None
+                if reviewed is not None:
+                    verdict = reviewed["verdict"]
+                    if claim_row is not None:
+                        claim_row.confidence_score = reviewed["confidence"]
+                        claim_row.verify_method = reviewed["method"]
+                        claim_row.explanation = reviewed["explanation"]
+                        claim_row.correction = reviewed["correction"]
             except Exception:
-                log.exception("Step 1 failed for claim %s; keeping the LLM verdict", claim_id)
-                evidence.llm_relation = result.relation
+                log.exception("Verification failed for claim %s; keeping the LLM verdict", claim_id)
+                for row in rows:
+                    row.llm_relation = row.relation
                 if claim_row is not None:
                     claim_row.verify_method = "llm"
 

@@ -51,6 +51,7 @@ def main():
                 "evidence_text": ev.evidence_text if ev else "",
                 "source_url": ev.source_url if ev else "",
                 "pipeline_verdict": c.verdict,
+                "mlp_verdict": c.mlp_verdict,
                 "confidence": c.confidence_score,
                 "verify_method": c.verify_method,
                 "llm_relation": ev.llm_relation if ev else "",
@@ -61,7 +62,7 @@ def main():
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     fields = ["claim_id", "task_id", "claim_text", "evidence_text", "source_url",
-              "pipeline_verdict", "confidence", "verify_method", "llm_relation",
+              "pipeline_verdict", "mlp_verdict", "confidence", "verify_method", "llm_relation",
               *FEATURE_NAMES, "label"]
     with open(out, "w", newline="", encoding="utf-8-sig") as f:  # utf-8-sig: opens cleanly in Excel
         writer = csv.DictWriter(f, fieldnames=fields)

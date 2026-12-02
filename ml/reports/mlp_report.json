@@ -1,0 +1,104 @@
+{
+  "trained_at": "2026-12-02T00:31:32+00:00",
+  "features": [
+    "has_source",
+    "src_entail_max",
+    "src_contra_max",
+    "quote_entail_max",
+    "quote_contra_max",
+    "quote_match_max",
+    "quote_match_min",
+    "has_numbers",
+    "num_match_ratio",
+    "num_conflict_frac",
+    "llm_support_frac",
+    "llm_contra_frac",
+    "n_evidence",
+    "llm_available"
+  ],
+  "hidden": [
+    32,
+    16
+  ],
+  "temperature": 1.0762,
+  "n_train": 4200,
+  "test_synthetic": {
+    "mlp": {
+      "n": 900,
+      "accuracy": 0.66,
+      "macro_f1": 0.6594
+    },
+    "step1_rules": {
+      "n": 900,
+      "accuracy": 0.4867,
+      "macro_f1": 0.47
+    },
+    "nli_only": {
+      "n": 900,
+      "accuracy": 0.5378,
+      "macro_f1": 0.5348
+    },
+    "llm_only": {
+      "n": 622,
+      "accuracy": 0.6013,
+      "macro_f1": 0.5975
+    },
+    "confusion_matrix_mlp": {
+      "labels": [
+        "supports",
+        "contradicts",
+        "neutral"
+      ],
+      "matrix": [
+        [
+          214,
+          39,
+          47
+        ],
+        [
+          54,
+          198,
+          48
+        ],
+        [
+          63,
+          55,
+          182
+        ]
+      ]
+    },
+    "coverage": [
+      {
+        "threshold": 0.5,
+        "decided_by_mlp": 0.7344,
+        "accuracy_on_decided": 0.7383,
+        "sent_to_llm": 0.2656
+      },
+      {
+        "threshold": 0.6,
+        "decided_by_mlp": 0.5378,
+        "accuracy_on_decided": 0.8037,
+        "sent_to_llm": 0.4622
+      },
+      {
+        "threshold": 0.7,
+        "decided_by_mlp": 0.3678,
+        "accuracy_on_decided": 0.861,
+        "sent_to_llm": 0.6322
+      },
+      {
+        "threshold": 0.8,
+        "decided_by_mlp": 0.2078,
+        "accuracy_on_decided": 0.9091,
+        "sent_to_llm": 0.7922
+      },
+      {
+        "threshold": 0.9,
+        "decided_by_mlp": 0.0867,
+        "accuracy_on_decided": 0.9359,
+        "sent_to_llm": 0.9133
+      }
+    ]
+  },
+  "test_real": null
+}

@@ -18,7 +18,8 @@ import requests
 from bs4 import BeautifulSoup
 from rapidfuzz import fuzz
 
-from backend.service.text_utils import sliding_windows, split_sentences
+from backend.service.doc_parsing import pdf_pages
+from backend.service.text_utils import char_windows, split_sentences
 
 try:  # better main-text extraction if installed
     import trafilatura
@@ -32,6 +33,8 @@ USER_AGENT = os.getenv(
     "SOURCE_FETCH_UA", "Mozilla/5.0 (compatible; VerityFactCheck/0.1; course project)"
 )
 MAX_PAGE_CHARS = 300_000
+MAX_PDF_BYTES = 15_000_000
+MAX_PDF_PAGES = 40
 MAX_WINDOWS = 3000  # cap work on very long pages
 
 
@@ -70,8 +73,19 @@ def fetch_page_text(url: str) -> Optional[str]:
         return None
 
     ctype = resp.headers.get("content-type", "").lower()
+    if "pdf" in ctype or url.lower().split("#")[0].split("?")[0].endswith(".pdf"):
+        if len(resp.content) > MAX_PDF_BYTES:
+            log.info("Skipping large PDF source %s", url)
+            return None
+        try:
+            pages = pdf_pages(resp.content, max_pages=MAX_PDF_PAGES)
+        except Exception as exc:
+            log.info("Could not read PDF source %s: %s", url, exc)
+            return None
+        text = "\n".join(t for _, t in pages).strip()
+        return text[:MAX_PAGE_CHARS] or None
     if "html" not in ctype and "text/plain" not in ctype:
-        log.info("Skipping non-HTML source %s (%s)", url, ctype)  # PDFs: handled in Step 4
+        log.info("Skipping unsupported source %s (%s)", url, ctype)
         return None
     if resp.encoding is None or resp.encoding.lower() == "iso-8859-1":
         resp.encoding = resp.apparent_encoding  # common mis-detection on Chinese pages
@@ -81,10 +95,19 @@ def fetch_page_text(url: str) -> Optional[str]:
     return text[:MAX_PAGE_CHARS] or None
 
 
-def _similarity(a: str, b: str) -> float:
-    # partial_ratio handles verbatim quotes and Chinese; token_set_ratio handles
-    # reordered English paraphrases.
-    return max(fuzz.partial_ratio(a, b), fuzz.token_set_ratio(a, b)) / 100.0
+def _similarity(query: str, passage: str) -> float:
+    """How well `passage` covers `query`, 0-1.
+
+    partial_ratio handles verbatim quotes and Chinese; token_set_ratio handles
+    reordered English paraphrases. Both give a perfect score to a short passage
+    that merely appears inside the query (a lone "." or "1991" scores 100), so
+    the score is scaled by how much of the query the passage could cover.
+    """
+    if not query or not passage:
+        return 0.0
+    raw = max(fuzz.partial_ratio(query, passage), fuzz.token_set_ratio(query, passage)) / 100.0
+    coverage = min(1.0, len(passage) / len(query))
+    return raw * coverage
 
 
 def match_source(claim: str, evidence_text: str, url: Optional[str], top_k: int = 2) -> SourceMatch:
@@ -94,8 +117,10 @@ def match_source(claim: str, evidence_text: str, url: Optional[str], top_k: int 
         return SourceMatch(fetched=False)
 
     sentences = split_sentences(page)
-    quote_len = max(1, min(5, len(split_sentences(evidence_text))))
-    windows = sliding_windows(sentences, size=quote_len)[:MAX_WINDOWS]
+    # Windows long enough to contain the quote with some context around it.
+    target_chars = int(min(600, max(120, 1.5 * len(evidence_text or claim))))
+    step = max(1, len(sentences) // MAX_WINDOWS)
+    windows = char_windows(sentences, min_chars=target_chars, step=step)
     if not windows:
         return SourceMatch(fetched=False)
 
