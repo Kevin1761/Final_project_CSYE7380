@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-01T21:44:39+00:00",
+  "trained_at": "2026-12-02T00:31:32+00:00",
   "features": [
     "has_source",
     "src_entail_max",
@@ -13,34 +13,35 @@
     "num_conflict_frac",
     "llm_support_frac",
     "llm_contra_frac",
-    "n_evidence"
+    "n_evidence",
+    "llm_available"
   ],
   "hidden": [
     32,
     16
   ],
-  "temperature": 0.9979,
+  "temperature": 1.0762,
   "n_train": 4200,
   "test_synthetic": {
     "mlp": {
       "n": 900,
-      "accuracy": 0.7033,
-      "macro_f1": 0.7027
+      "accuracy": 0.66,
+      "macro_f1": 0.6594
     },
     "step1_rules": {
       "n": 900,
-      "accuracy": 0.5,
-      "macro_f1": 0.4806
+      "accuracy": 0.4867,
+      "macro_f1": 0.47
     },
     "nli_only": {
       "n": 900,
-      "accuracy": 0.5311,
-      "macro_f1": 0.5283
+      "accuracy": 0.5378,
+      "macro_f1": 0.5348
     },
     "llm_only": {
-      "n": 900,
-      "accuracy": 0.6167,
-      "macro_f1": 0.6145
+      "n": 622,
+      "accuracy": 0.6013,
+      "macro_f1": 0.5975
     },
     "confusion_matrix_mlp": {
       "labels": [
@@ -50,52 +51,52 @@
       ],
       "matrix": [
         [
-          230,
+          214,
           39,
-          31
+          47
         ],
         [
-          45,
-          209,
-          46
+          54,
+          198,
+          48
         ],
         [
-          68,
-          38,
-          194
+          63,
+          55,
+          182
         ]
       ]
     },
     "coverage": [
       {
         "threshold": 0.5,
-        "decided_by_mlp": 0.8178,
-        "accuracy_on_decided": 0.7582,
-        "sent_to_llm": 0.1822
+        "decided_by_mlp": 0.7344,
+        "accuracy_on_decided": 0.7383,
+        "sent_to_llm": 0.2656
       },
       {
         "threshold": 0.6,
-        "decided_by_mlp": 0.6167,
-        "accuracy_on_decided": 0.8162,
-        "sent_to_llm": 0.3833
+        "decided_by_mlp": 0.5378,
+        "accuracy_on_decided": 0.8037,
+        "sent_to_llm": 0.4622
       },
       {
         "threshold": 0.7,
-        "decided_by_mlp": 0.4544,
-        "accuracy_on_decided": 0.8704,
-        "sent_to_llm": 0.5456
+        "decided_by_mlp": 0.3678,
+        "accuracy_on_decided": 0.861,
+        "sent_to_llm": 0.6322
       },
       {
         "threshold": 0.8,
-        "decided_by_mlp": 0.3178,
-        "accuracy_on_decided": 0.9336,
-        "sent_to_llm": 0.6822
+        "decided_by_mlp": 0.2078,
+        "accuracy_on_decided": 0.9091,
+        "sent_to_llm": 0.7922
       },
       {
         "threshold": 0.9,
-        "decided_by_mlp": 0.1256,
-        "accuracy_on_decided": 0.9646,
-        "sent_to_llm": 0.8744
+        "decided_by_mlp": 0.0867,
+        "accuracy_on_decided": 0.9359,
+        "sent_to_llm": 0.9133
       }
     ]
   },

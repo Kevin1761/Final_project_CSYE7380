@@ -26,6 +26,7 @@ FEATURE_NAMES: List[str] = [
     "llm_support_frac",   # the LLM's own verdicts, kept as features
     "llm_contra_frac",
     "n_evidence",         # min(n, 5) / 5
+    "llm_available",      # 1 if any source carries an LLM verdict (web search); 0 for documents
 ]
 
 _TO_RELATION = {

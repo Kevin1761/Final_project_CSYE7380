@@ -22,3 +22,9 @@ trafilatura>=1.8      # optional, better article text extraction
 datasets>=2.18        # downloads the VitaminC training data
 scikit-learn>=1.3     # metrics and data splits
 numpy>=1.24
+
+# Step 4 dependencies (RAG document mode)
+sentence-transformers>=2.7   # embedding model and cross-encoder re-ranker
+pypdf>=4.0                   # PDF text extraction (uploads and PDF web sources)
+python-multipart             # required by FastAPI for file uploads
+python-docx                  # DOCX uploads

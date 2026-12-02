@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -27,6 +27,9 @@ class VerificationTask(Base):
         DateTime, nullable=False, server_default=func.current_timestamp()
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Step 4: set when the text is verified against an uploaded document
+    document_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class Claim(Base):
@@ -75,3 +78,36 @@ class Evidence(Base):
     nli_neutral: Mapped[float | None] = mapped_column(Float, nullable=True)
     nli_contradiction: Mapped[float | None] = mapped_column(Float, nullable=True)
     numeric_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    # Step 4: document evidence
+    chunk_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class Document(Base):
+    """An uploaded file used as an evidence source (Step 4)."""
+
+    __tablename__ = "document"
+
+    document_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    n_pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    n_chunks: Mapped[int] = mapped_column(Integer, nullable=False)
+    n_chars: Mapped[int] = mapped_column(Integer, nullable=False)
+    embed_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.current_timestamp()
+    )
+
+
+class DocumentChunk(Base):
+    __tablename__ = "document_chunk"
+
+    chunk_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("document.document_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)  # float32 vector

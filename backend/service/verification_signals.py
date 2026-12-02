@@ -9,8 +9,10 @@ Turns (claim, evidences) into:
      exists, otherwise from the Step 1 rules.
 
 Input evidence dicts use the existing DB field names:
-    {"evidence_text": str, "source_url": str | None, "relation": str | None}
-where "relation" is the verdict the LLM produced during web search.
+    {"evidence_text": str, "source_url": str | None, "relation": str | None,
+     "kind": "web" | "document"}
+where "relation" is the verdict the LLM produced during web search (None for
+document chunks).
 
 Config: VERDICT_BACKEND = auto (default: MLP if trained, else rules) | rules | mlp
 """
@@ -88,6 +90,19 @@ def compute_evidence_signals(
     return assemble_signals(claim, evidence_text, quote_nli, src, src_nli, llm_relation)
 
 
+def compute_document_signals(claim: str, chunk_text: str) -> Dict:
+    """Document path (Step 4): the chunk *is* the original source text.
+
+    No fetching and no LLM quote to check, so quote fidelity is 1 by
+    definition and there is no LLM verdict.
+    """
+    from backend.service.nli_verifier import NLIVerifier
+
+    nli = NLIVerifier.get().verify_passages(claim, [chunk_text])
+    src = SourceMatch(fetched=True, quote_match=1.0, best_quote_passage=chunk_text, candidates=[chunk_text])
+    return assemble_signals(claim, chunk_text, nli, src, nli, None)
+
+
 def build_features(signals: List[Dict]) -> Dict[str, float]:
     n = len(signals)
     feats = {name: 0.0 for name in FEATURE_NAMES}
@@ -113,6 +128,7 @@ def build_features(signals: List[Dict]) -> Dict[str, float]:
     feats["llm_support_frac"] = llm.count("supports") / n
     feats["llm_contra_frac"] = llm.count("contradicts") / n
     feats["n_evidence"] = min(n, 5) / 5
+    feats["llm_available"] = 1.0 if any(x in LABELS for x in llm) else 0.0
     return {k: round(v, 4) for k, v in feats.items()}
 
 
@@ -161,7 +177,9 @@ def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
     """
     usable = [ev for ev in evidences if (ev.get("evidence_text") or "").strip()]
     signals = [
-        compute_evidence_signals(
+        compute_document_signals(claim_text, ev["evidence_text"])
+        if ev.get("kind") == "document"
+        else compute_evidence_signals(
             claim_text,
             ev["evidence_text"],
             ev.get("source_url") or None,

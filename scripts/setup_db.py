@@ -56,9 +56,10 @@ def create_database(url) -> None:
 
 
 def migration_statements(path):
-    for chunk in path.read_text(encoding="utf-8").split(";"):
-        lines = [l for l in chunk.splitlines() if not l.strip().startswith("--")]
-        stmt = "\n".join(lines).strip()
+    # Drop comment lines first, so a ";" inside a comment can't split a statement.
+    lines = [l for l in path.read_text(encoding="utf-8").splitlines() if not l.strip().startswith("--")]
+    for chunk in "\n".join(lines).split(";"):
+        stmt = chunk.strip()
         if stmt:
             yield stmt
 

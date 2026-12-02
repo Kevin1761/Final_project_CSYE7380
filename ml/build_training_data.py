@@ -15,6 +15,10 @@ faithful, and what the LLM itself judged. Those are simulated in simulate().
 Every feature is then computed with the same assemble_signals() and
 build_features() code that production uses, so the two cannot drift apart.
 
+A share of claims (default 30%) simulates document mode (Step 4): evidence
+is a chunk of an uploaded file, so it is the source itself and there is no
+LLM verdict.
+
 Production retrieves up to 3 sources per claim, so each example also gets
 0 to 2 unrelated "distractor" sources (evidence from other examples), like the
 tangential results a real search returns.
@@ -94,8 +98,17 @@ def load_examples(args) -> List[Example]:
     return rows
 
 
-def simulate(claim: str, evidence: str, label: str, rng: random.Random, args, allow_fabricated: bool = True) -> Dict:
-    """Simulate the production conditions around one (claim, evidence) pair."""
+def simulate(claim: str, evidence: str, label: str, rng: random.Random, args,
+             allow_fabricated: bool = True, doc_mode: bool = False) -> Dict:
+    """Simulate the production conditions around one (claim, evidence) pair.
+
+    doc_mode simulates Step 4: the evidence is a chunk of an uploaded document,
+    so it is the source itself (quote_match 1) and there is no LLM verdict.
+    """
+    if doc_mode:
+        src = SourceMatch(fetched=True, quote_match=1.0, best_quote_passage=evidence, candidates=[evidence])
+        return {"evidence": evidence, "quote": evidence, "llm": None, "src": src, "scenario": "document"}
+
     has_source = rng.random() >= args.p_fetch_fail
     fabricated = allow_fabricated and rng.random() < args.p_fabricated
 
@@ -125,12 +138,16 @@ def simulate(claim: str, evidence: str, label: str, rng: random.Random, args, al
 
 
 def simulate_claim(claim: str, evidence: str, label: str, pool: List[str], rng: random.Random, args) -> List[Dict]:
-    """The real evidence plus 0..(max_evidence-1) unrelated distractor sources."""
-    parts = [simulate(claim, evidence, label, rng, args)]
+    """The real evidence plus 0..(max_evidence-1) unrelated distractor sources.
+
+    A share of claims (p_doc_mode) simulates document mode for all its sources.
+    """
+    doc_mode = rng.random() < args.p_doc_mode
+    parts = [simulate(claim, evidence, label, rng, args, doc_mode=doc_mode)]
     for _ in range(rng.randint(0, max(0, args.max_evidence - 1))):
         distractor = pool[rng.randrange(len(pool))]
         if distractor != evidence:
-            parts.append(simulate(claim, distractor, "neutral", rng, args, allow_fabricated=False))
+            parts.append(simulate(claim, distractor, "neutral", rng, args, allow_fabricated=False, doc_mode=doc_mode))
     return parts
 
 
@@ -168,6 +185,7 @@ def main():
     ap.add_argument("--p-fabricated", type=float, default=0.2, help="share of LLM quotes that restate the claim")
     ap.add_argument("--llm-acc", type=float, default=0.75, help="simulated accuracy of the LLM's own verdict")
     ap.add_argument("--max-evidence", type=int, default=3, help="max sources per claim, as in production")
+    ap.add_argument("--p-doc-mode", type=float, default=0.3, help="share of claims simulating document mode (Step 4)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", default=str(ROOT / "ml" / "data" / "mlp_train.csv"))
     args = ap.parse_args()
@@ -201,7 +219,9 @@ def main():
             "label": label,
             "rule_verdict": rule_verdict,                                  # Step 1 rules baseline
             "nli_verdict": nli_only_verdict(primaries),                    # NLI-only baseline
-            "llm_relation": combine_relations([p["llm"] for p in parts]),  # simulated LLM verdict
+            # simulated LLM verdict; empty in document mode (no LLM there), so the
+            # llm_only baseline is only scored where an LLM verdict exists
+            "llm_relation": "" if parts[0]["llm"] is None else combine_relations([p["llm"] for p in parts]),
             "scenario": parts[0]["scenario"],
             "n_sources": len(parts),
             "claim": claim,

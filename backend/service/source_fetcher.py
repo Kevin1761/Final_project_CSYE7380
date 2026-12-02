@@ -18,6 +18,7 @@ import requests
 from bs4 import BeautifulSoup
 from rapidfuzz import fuzz
 
+from backend.service.doc_parsing import pdf_pages
 from backend.service.text_utils import char_windows, split_sentences
 
 try:  # better main-text extraction if installed
@@ -32,6 +33,8 @@ USER_AGENT = os.getenv(
     "SOURCE_FETCH_UA", "Mozilla/5.0 (compatible; VerityFactCheck/0.1; course project)"
 )
 MAX_PAGE_CHARS = 300_000
+MAX_PDF_BYTES = 15_000_000
+MAX_PDF_PAGES = 40
 MAX_WINDOWS = 3000  # cap work on very long pages
 
 
@@ -70,8 +73,19 @@ def fetch_page_text(url: str) -> Optional[str]:
         return None
 
     ctype = resp.headers.get("content-type", "").lower()
+    if "pdf" in ctype or url.lower().split("#")[0].split("?")[0].endswith(".pdf"):
+        if len(resp.content) > MAX_PDF_BYTES:
+            log.info("Skipping large PDF source %s", url)
+            return None
+        try:
+            pages = pdf_pages(resp.content, max_pages=MAX_PDF_PAGES)
+        except Exception as exc:
+            log.info("Could not read PDF source %s: %s", url, exc)
+            return None
+        text = "\n".join(t for _, t in pages).strip()
+        return text[:MAX_PAGE_CHARS] or None
     if "html" not in ctype and "text/plain" not in ctype:
-        log.info("Skipping non-HTML source %s (%s)", url, ctype)  # PDFs: handled in Step 4
+        log.info("Skipping unsupported source %s (%s)", url, ctype)
         return None
     if resp.encoding is None or resp.encoding.lower() == "iso-8859-1":
         resp.encoding = resp.apparent_encoding  # common mis-detection on Chinese pages
