@@ -30,7 +30,7 @@ def _document_items(document_id: int, claim_text: str) -> List[Dict]:
 
     items = []
     for hit in doc_store.search(document_id, claim_text, top_k=MAX_DOC_EVIDENCE):
-        title = f"{hit['filename']} · p.{hit['page']}" if hit["page"] else hit["filename"]
+        title = f"{hit['filename']}, page {hit['page']}" if hit["page"] else hit["filename"]
         items.append({"kind": "document", "source_title": title[:255], "source_url": None,
                       "evidence_text": hit["text"], "relation": None,
                       "chunk_id": hit["chunk_id"], "page": hit["page"]})

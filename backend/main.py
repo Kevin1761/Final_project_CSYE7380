@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from backend.router.interface import router
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 app = FastAPI()
 
@@ -14,6 +15,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+
+app.mount("/app", StaticFiles(directory="frontend", html=True), name="frontend")
 
 @app.get("/fastapi")
 def home():
