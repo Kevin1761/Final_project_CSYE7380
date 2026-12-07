@@ -1,400 +1,451 @@
-# Verity：AI 输出可信度核查系统
+# Verity: Fact-Checking AI Output
 
 CSYE 7380 Final Project
 
-Verity 检查一段 AI 生成的文字里，哪些说法有依据、哪些是编造的。它把文字拆成一条条事实性陈述（claim），为每条 claim 找证据（来自网络，或来自你上传的文档），判断证据是支持、反驳还是不足以判断，并为错误的说法给出修正。
+Verity checks which statements in an AI-generated text are backed by evidence and which are made up. It splits the text into individual factual statements (claims), finds evidence for each one, either on the web or in a document you upload, decides whether the evidence supports it, contradicts it or is not enough to tell, and writes a correction for every claim that is wrong.
 
-例如输入 "Python was first released in 1999 by Guido van Rossum."，Verity 会找到维基百科等来源，判定这句话被反驳（实际是 1991 年），并给出修正句 "Python was first released in 1991 by Guido van Rossum."。
+For example, given "Python was first released in 1999 by Guido van Rossum.", Verity finds sources such as Wikipedia, marks the sentence as contradicted (the actual year is 1991), and suggests "Python was first released in 1991 by Guido van Rossum."
 
-## 目录
+## Contents
 
-1. [快速开始](#1-快速开始)
-2. [怎么使用](#2-怎么使用)
-3. [系统如何工作](#3-系统如何工作)
-4. [代码结构](#4-代码结构)
-5. [数据库](#5-数据库)
-6. [接口一览](#6-接口一览)
-7. [配置项](#7-配置项)
-8. [MLP 训练与评测](#8-mlp-训练与评测)
-9. [常见问题](#9-常见问题)
-10. [团队协作约定](#10-团队协作约定)
-11. [已知限制](#11-已知限制)
+1. [Quick start](#1-quick-start)
+2. [Using Verity](#2-using-verity)
+3. [How it works](#3-how-it-works)
+4. [Code structure](#4-code-structure)
+5. [Database](#5-database)
+6. [API](#6-api)
+7. [Configuration](#7-configuration)
+8. [Training and evaluating the MLP](#8-training-and-evaluating-the-mlp)
+9. [Common problems](#9-common-problems)
+10. [Team conventions](#10-team-conventions)
+11. [Known limitations](#11-known-limitations)
 
 ---
 
-## 1. 快速开始
+## 1. Quick start
 
-以下命令以 Windows PowerShell 为准，都在仓库根目录执行。第一次完整配置大约需要 30 分钟，主要花在下载依赖和模型上。
+The commands below are for Windows PowerShell and run from the repository root. A first full setup takes about 30 minutes, mostly spent downloading packages and models.
 
-### 1.1 准备软件
+### 1.1 Prerequisites
 
-- **Python 3.10 或以上**：`models.py` 用到了 3.10 的类型写法。
-- **MySQL 8**：从 MySQL 官网下载 "MySQL Installer for Windows"，安装 Server（顺便装上 MySQL Workbench 方便查看数据），端口保持 3306，勾选开机自动启动服务。
-- **OpenAI API key**：在 OpenAI 后台创建，建议同时设置每月消费上限。
+- **Python 3.10 or later**: `models.py` uses type syntax introduced in 3.10.
+- **MySQL 8**: download "MySQL Installer for Windows" from the MySQL website and install the Server (MySQL Workbench is handy for browsing data). Keep port 3306 and let the service start automatically.
+- **An OpenAI API key**: create one in the OpenAI dashboard. Setting a monthly spending limit is a good idea.
 
-### 1.2 安装依赖
+### 1.2 Install the dependencies
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\Activate.ps1          # 如提示禁止运行脚本，先执行：Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+.venv\Scripts\Activate.ps1          # if scripts are blocked, first run: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install -r requirements.txt
 ```
 
-有 NVIDIA 显卡的话，建议换成显卡版 PyTorch，核查速度会快一倍左右，见 [9.6](#96-想用显卡加速)。
+If you have an NVIDIA GPU, switch to the GPU build of PyTorch; verification gets about twice as fast. See [9.7](#97-using-a-gpu).
 
-### 1.3 配置 API key 和数据库
+### 1.3 Set the API key and the database
 
 ```powershell
-setx OPENAI_API_KEY "sk-你的key"
+setx OPENAI_API_KEY "sk-your-key"
 ```
 
-`setx` 只对新打开的终端生效。**如果用 VS Code，要把 VS Code 整个关掉重开**，只开新的终端标签页是不够的。
+`setx` only applies to terminals opened afterwards. **In VS Code, close the whole application and reopen it**; a new terminal tab is not enough.
 
-然后打开 `practice/database.py`，把连接串改成你本机 MySQL 的用户名、密码和库名：
+Then open `practice/database.py` and change the connection string to your local MySQL user, password and database name:
 
 ```python
-DATABASE_URL = "mysql+pymysql://root:你的密码@localhost:3306/ai_auditing_system"
+DATABASE_URL = "mysql+pymysql://root:your-password@localhost:3306/ai_auditing_system"
 ```
 
-库不存在也没关系，下一步会自动创建。
+The database does not need to exist yet; the next step creates it.
 
-### 1.4 建库建表
+### 1.4 Create the database and tables
 
 ```powershell
 python scripts\setup_db.py
 ```
 
-这个脚本会创建数据库、所有表，并执行 `migrations/` 下的全部迁移。重复运行是安全的。
+This creates the database and every table, then applies all migrations in `migrations/`. It is safe to run again.
 
-### 1.5 自检
+### 1.5 Check your setup
 
 ```powershell
 python scripts\check_setup.py
 ```
 
-逐项检查 Python、依赖、API key、显卡、数据库、MLP 模型和前端页面。每一项不通过都会给出修复方法。全部显示 `[OK]` 或 `[--]`（可选项）后再继续。
+This checks Python, the packages, the API key, the GPU, the database, the MLP model and the web page one by one, and tells you how to fix anything that fails. Continue once every line shows `[OK]` or `[--]` (optional).
 
-### 1.6 启动
+### 1.6 Start the server
 
 ```powershell
 uvicorn backend.main:app --reload
 ```
 
-浏览器打开 **http://127.0.0.1:8000/app/verity.html** 就能使用。接口测试页面在 http://127.0.0.1:8000/docs 。
+Then open **http://127.0.0.1:8000/app/verity.html** in your browser. The interactive API page is at http://127.0.0.1:8000/docs.
 
-第一次核查时会下载 NLI 模型（约 1.4 GB），第一次上传文档时会下载检索模型（约 200 MB），之后就不用了。
+The first check downloads the NLI model (about 1.4 GB), and the first document upload downloads the retrieval models (about 200 MB). Both are cached afterwards.
 
-### 1.7 端到端测试
+### 1.7 Run the end-to-end test
 
-保持后端运行，另开一个终端（同样先激活 `.venv`）：
+Keep the server running and open a second terminal (activate `.venv` there too):
 
 ```powershell
 python scripts\smoke_test.py
 ```
 
-它会上传示例年报，核查一段埋了一处错误的文本，并对照标准答案检查结果。看到 `All verdicts as expected.` 就说明整个系统都正常。
+It uploads the sample annual report, checks a text with one planted error against it, and compares the verdicts with the known answers. `All verdicts as expected.` means the whole system works.
 
 ---
 
-## 2. 怎么使用
+## 2. Using Verity
 
-### 2.1 网页
+### 2.1 The web page
 
-**Check text**：粘贴一段文字，选择拿什么核查：
+**Check text**: paste a text and choose what to check it against.
 
-- **The web**：每条 claim 都联网搜索证据。适合核查任何话题，4 条 claim 大约 30 秒。
-- **The selected document**：只用你上传的文档作为证据。检查 AI 的回答是否忠于某份资料，速度快得多。
+- **The web**: each claim is searched on the web. Works for any topic; four claims take about 30 seconds.
+- **The selected document**: only your uploaded document counts as evidence. Use it to check whether an AI answer is faithful to a source. Much faster than the web.
 
-**Ask a document**：针对已上传的文档提问，系统先生成回答，再自动核查这个回答。
+**Ask a document**: ask a question about an uploaded document. Verity writes an answer and then checks it automatically.
 
-- **Answer from the document**：RAG 模式，先从文档检索相关段落，再据此回答。回答应该基本都能通过核查。
-- **Answer with two planted errors**：先生成正确答案，再故意改错两处，并列出改了哪里（点 "Show the planted errors" 查看）。演示时用来证明系统能抓出错误。
+- **Answer from the document**: RAG mode. Relevant passages are retrieved from the document and the answer is written from them. It should pass the check almost entirely.
+- **Answer with two planted errors**: a correct answer is written first, then two facts in it are changed, and the changes are listed (click "Show the planted errors"). Use it in demos to show that the system catches errors.
 
-**结果怎么看**：绿色是有证据支持；红色加波浪线是被证据反驳，旁边红色手写字是修正；黄色虚线是证据不足。点任意一处标色的句子，右侧会显示判定理由、置信度、证据原文，展开每条证据还能看到 NLI 概率等核查信号。
+**Reading the results**: green means the evidence supports the sentence; red with a wavy underline means the evidence contradicts it, and the red handwritten note is the correction; yellow with a dotted underline means there is not enough evidence. Click any highlighted sentence to see the verdict, its confidence, the reasoning and the original evidence on the right. Expand a source to see its signals, such as the NLI scores.
 
-### 2.2 示例数据
+The confidence means different things depending on what decided the verdict:
 
-`samples/` 下有一份**虚构**公司 Lumora Robotics 的年报和配套测试用例。所有数字都是编的，所以能准确判断系统的结果对不对。`samples/Lumora_test_cases.md` 列出了关键事实、问答测试问题，以及 4 段埋了不同类型错误的文本及其预期结果。
+| Panel says | Where the confidence comes from |
+| --- | --- |
+| decided by the verification model | The MLP's probability, calibrated with temperature scaling |
+| reviewed by the LLM | The LLM's own certainty, mapped to fixed values: high 90%, medium 70%, low 50% |
+| decided by fallback rules | An estimate from the hand-written rules, based on the NLI scores |
+
+### 2.2 Sample data
+
+`samples/` holds the annual report of a **fictional** company, Lumora Robotics, with matching test cases. Every figure in it is invented, so the right answer to every check is known. `samples/Lumora_test_cases.md` lists the key facts, questions to ask, and four texts with different kinds of planted errors and their expected results.
 
 ---
 
-## 3. 系统如何工作
+## 3. How it works
 
-### 3.1 整体流程
+### 3.1 Pipeline
 
 ```mermaid
 flowchart TD
-    A[输入文字] --> B["1. 提取 claim<br/>LLM"]
-    B --> C{证据来源}
-    C -->|网络| D["2a. 联网搜索<br/>LLM + web search"]
-    C -->|文档| E["2b. 文档检索<br/>embedding 粗筛 + cross-encoder 精排"]
-    D --> F["3. 核查信号<br/>抓取原网页、NLI、数字比对"]
+    A[Input text] --> B["1. Extract claims<br/>LLM"]
+    B --> C{Evidence source}
+    C -->|Web| D["2a. Web search<br/>LLM + web search"]
+    C -->|Document| E["2b. Document retrieval<br/>embedding search + cross-encoder re-ranking"]
+    D --> F["3. Verification signals<br/>source re-fetch, NLI, number checks"]
     E --> F
-    F --> G["4. 综合判决<br/>MLP"]
-    G -->|置信度高| I[写入数据库]
-    G -->|置信度低或判为反驳| H["5. 复核与修正<br/>LLM，只读原文"]
+    F --> G["4. Verdict<br/>MLP"]
+    G -->|confident| I[Save to database]
+    G -->|unsure, or contradicted| H["5. Review and correction<br/>LLM, original passages only"]
     H --> I
-    I --> J[网页展示]
+    I --> J[Web page]
 ```
 
-多条 claim 之间互不依赖，第 2 到 5 步是**并行**处理的。
+Claims are independent of each other, so steps 2 to 5 run **in parallel** for all claims in a text.
 
-### 3.2 每一步在做什么
+### 3.2 What each step does
 
-**1. 提取 claim**（`ai_output_claims.py`、`claims_Process.py`）
-LLM 把文字拆成只含一个事实、能独立理解的陈述，代词会被替换成具体名称。只提取值得核查（check-worthy）的内容，AI 对自己的描述、观点、建议、假设、公式都会被排除。每条 claim 还会记录它在原文中的起止位置，供网页标色使用。
+**1. Extract claims** (`ai_output_claims.py`, `claims_Process.py`)
+An LLM splits the text into statements that each hold one fact and make sense on their own, with pronouns replaced by the names they refer to. Only check-worthy statements are kept: statements about the AI itself, opinions, advice, hypotheticals and formulas are left out. Each claim also records where it sits in the original text, so the web page can highlight it.
 
-**2a. 联网搜索**（`llm_websearch.py`）
-LLM 调用 web search，为每条 claim 返回最多 3 个来源，每个来源附带一段**逐字摘录**的原文，以及 LLM 自己的判断。
+**2a. Web search** (`llm_websearch.py`)
+An LLM with web search returns up to three sources per claim, each with a **verbatim quote** from the page and the LLM's own judgment.
 
-**2b. 文档检索**（`doc_store.py`）
-上传的文档被切成约 700 字符的块并生成向量。检索时先用余弦相似度从所有块里粗筛 20 块，再用 cross-encoder 精排取前 3 块。cross-encoder 同时阅读 claim 和段落，比单独比较两个向量准确得多，但速度慢，所以分两步。
+**2b. Document retrieval** (`doc_store.py`)
+Uploaded documents are split into passages of about 700 characters and embedded. For each claim, cosine similarity first selects the 20 closest passages, then a cross-encoder re-ranks them and keeps the top 3. The cross-encoder reads the claim and the passage together, which is far more precise than comparing two vectors, but too slow to run on every passage, hence two stages.
 
-**3. 核查信号**（`verification_signals.py` 及其调用的模块）
-- **回溯原网页**（`source_fetcher.py`）：重新抓取来源网页，检查 LLM 的摘录是否真的出自原文。这一步解决了"用 AI 生成的证据去核查 AI"的循环问题。
-- **NLI**（`nli_verifier.py`）：RoBERTa-large-MNLI 判断证据段落与 claim 的关系是蕴含、中立还是矛盾。
-- **数字比对**（`numeric_check.py`）：NLI 对数字不敏感，"增长 18%" 和 "增长 12%" 常被误判为蕴含。这里用规则精确比对数字、百分比、年份和日期，支持 million、亿等单位换算和四舍五入。
+**3. Verification signals** (`verification_signals.py` and the modules it calls)
+- **Source re-fetch** (`source_fetcher.py`): downloads the source page again and checks whether the LLM's quote really appears in it. This breaks the loop of checking AI output with AI-written evidence.
+- **NLI** (`nli_verifier.py`): RoBERTa-large-MNLI judges whether a passage entails the claim, contradicts it, or neither. It runs twice per source, once on the LLM's quote and once on the original page text; both results become MLP features, and a disagreement between them is itself a warning sign.
+- **Number checks** (`numeric_check.py`): NLI is weak at numbers and often reads "grew 18%" and "grew 12%" as agreement. This rule-based check compares numbers, percentages, years and dates exactly, with unit conversion (million, billion) and rounding tolerance.
 
-**4. 综合判决**（`mlp_aggregator.py`）
-一个小型前馈网络把 14 维特征（NLI 概率、引用忠实度、数字比对结果、LLM 的判断等）综合成最终判定和**经过校准的置信度**。单一信号都不够可靠，MLP 学习如何权衡它们。没有训练好的模型时，自动回退到手写规则。
+**4. Verdict** (`mlp_aggregator.py`)
+A small feedforward network combines 14 features (NLI scores, quote fidelity, number checks, the LLM's own judgment and more) into a final verdict with a **calibrated confidence**. No single signal is reliable on its own; the MLP learns how to weigh them. Without a trained model, it falls back to hand-written rules.
 
-**5. 复核与修正**（`llm_review.py`）
-只在值得的时候调用 LLM：MLP 置信度低于 0.7 时重新判断；判定为反驳时生成修正句。LLM 只能看到第 3 步得到的原文段落，被要求不得使用自身知识，并且把网页内容视为数据而非指令（防止提示词注入）。
+**5. Review and correction** (`llm_review.py`)
+The LLM is only called when it is worth it: when the MLP's confidence is below 0.7, it re-judges the claim; when a claim is contradicted, it writes the correction. It only sees the original passages from step 3, is told not to use its own knowledge, and is told to treat page content as data rather than instructions, which guards against prompt injection.
 
-### 3.3 和课程主题的对应
+### 3.3 Course topics
 
-| 课程主题 | 在项目中的用途 |
+| Course topic | Use in Verity |
 | --- | --- |
-| **LLMs** | 提取 claim、联网搜索证据、复核与修正、文档问答 |
-| **Transformer（Encoder）** | RoBERTa NLI 判定支持关系；MiniLM embedding 做文档检索；cross-encoder 精排 |
-| **FNN** | MLP 判决聚合器 |
+| **LLMs** | Extracting claims, searching the web, reviewing and correcting, answering questions about documents |
+| **Transformer encoders** | RoBERTa NLI judges support; MiniLM embeddings retrieve document passages; a cross-encoder re-ranks them |
+| **Feedforward network** | The MLP verdict model |
 
-### 3.4 几个关键设计
+### 3.4 Key design decisions
 
-- **级联（cascade）**：便宜的专用模型处理大部分 claim，昂贵的 LLM 只处理难例。`ml/reports/mlp_report.json` 里的覆盖表展示了不同阈值下准确率和 LLM 调用比例的权衡。
-- **训练与推理共用同一套特征代码**：`assemble_signals()` 是纯函数，构造训练数据和线上推理调用的是它，避免两边特征算法不一致。
-- **每一步都有兜底**：检索失败、核查失败、复核失败都只影响当前这条 claim，任务不会整体失败。
+- **Cascade**: cheap specialized models handle most claims and the expensive LLM only the hard ones. The coverage table in `ml/reports/mlp_report.json` shows the trade-off between accuracy and the share of claims sent to the LLM at each threshold.
+- **One feature code path for training and serving**: `assemble_signals()` is a pure function used both to build training data and in production, so features cannot drift apart.
+- **Failures stay local**: if retrieval, verification or review fails, only that claim is affected, never the whole task.
 
 ---
 
-## 4. 代码结构
+## 4. Code structure
 
 ```
 ├── backend/
-│   ├── main.py                    FastAPI 入口；在 /app 下挂载网页
-│   ├── router/interface.py        所有 /api 接口；后台任务的总流程
-│   ├── service/                   业务逻辑，见下表
-│   ├── vo/obj.py                  Pydantic 请求/返回对象
-│   └── models/verdict_mlp.pt      训练好的 MLP（已提交，拉代码即可用）
+│   ├── main.py                    FastAPI entry point; serves the web page under /app
+│   ├── router/interface.py        every /api endpoint; the background task's overall flow
+│   ├── service/                   business logic, see the table below
+│   ├── vo/obj.py                  Pydantic request and response objects
+│   └── models/verdict_mlp.pt      the trained MLP (committed, ready to use)
 ├── practice/
-│   ├── database.py                数据库连接串
-│   └── models.py                  SQLAlchemy 表定义
-├── frontend/verity.html           网页（单文件，HTML + CSS + JS）
-├── migrations/                    数据库迁移 SQL，由 setup_db.py 按顺序执行
+│   ├── database.py                database connection string
+│   └── models.py                  SQLAlchemy table definitions
+├── frontend/verity.html           the web page (one file: HTML, CSS and JS)
+├── migrations/                    SQL migrations, applied in order by setup_db.py
 ├── ml/
-│   ├── build_training_data.py     构造 MLP 训练集
-│   ├── train_mlp.py               训练、校准、与基线对比
-│   └── reports/mlp_report.json    最近一次训练的评测结果
+│   ├── build_training_data.py     builds the MLP training set from public data
+│   ├── generate_real_data.py      generates labelled training data from real pipeline runs
+│   ├── train_mlp.py               trains, calibrates and compares against baselines
+│   └── reports/mlp_report.json    results of the latest training run
 ├── scripts/
-│   ├── setup_db.py                建库、建表、迁移
-│   ├── check_setup.py             环境自检
-│   ├── smoke_test.py              端到端测试
-│   ├── export_features.py         导出真实运行数据，用于人工标注
-│   └── test_step1.py              数字比对和 NLI 的单元测试
-├── samples/                       虚构年报和测试用例
-└── docs/                          开发过程中各步骤的说明（以本 README 为准）
+│   ├── setup_db.py                creates the database and tables, runs migrations
+│   ├── check_setup.py             checks your setup
+│   ├── smoke_test.py              end-to-end test
+│   ├── compare_configs.py         compares configurations on the sample test cases
+│   ├── export_features.py         exports real runs for hand labelling
+│   └── test_step1.py              unit tests for number checks and NLI
+├── samples/                       fictional annual report and test cases
+└── docs/                          notes from each development step (this README takes precedence)
 ```
 
-### 4.1 `backend/service/` 文件说明
+### 4.1 Files in `backend/service/`
 
-按流程顺序排列：
+In pipeline order:
 
-| 文件 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `ai_output_claims.py` | 用 LLM 提取 claim（函数名 `ai` 沿用原版） |
-| `claims_Process.py` | 保存 claim 并计算它在原文中的位置 |
-| `evidence_search.py` | **核心调度**：对每条 claim 并行执行检索、核查、复核，最后统一写库 |
-| `llm_websearch.py` | 联网搜索证据 |
-| `doc_parsing.py` | 把 PDF、TXT、MD、DOCX 解析成逐页文本 |
-| `doc_store.py` | 文档切块、生成向量、两阶段检索 |
-| `verification_signals.py` | 计算核查信号和特征，调用 MLP 得出判定 |
-| `source_fetcher.py` | 抓取来源网页（含 PDF），定位 LLM 摘录在原文中的位置 |
-| `nli_verifier.py` | NLI 模型 |
-| `numeric_check.py` | 数字、百分比、年份、日期比对 |
-| `mlp_aggregator.py` | MLP 模型定义与推理 |
-| `llm_review.py` | LLM 复核与修正 |
-| `rag_answer.py` | 文档问答的三种模式 |
-| `llm_config.py` | 所有 LLM 调用的公共设置（推理强度） |
-| `verify_types.py` | 共享的标签、特征名和数据类型 |
-| `text_utils.py` | 分句、滑动窗口、在原文中定位句子 |
-| `insert_database_taskid.py`、`get_text_by_id.py`、`insert_claims_verdict.py`、`update_task_status.py` | 原版的数据库操作：建任务、读文本、写判定、标记完成 |
+| `ai_output_claims.py` | Extracts claims with the LLM (the function keeps its original name, `ai`) |
+| `claims_Process.py` | Saves claims and works out their position in the text |
+| `evidence_search.py` | **Orchestration**: runs retrieval, verification and review for every claim in parallel, then writes all results to the database |
+| `llm_websearch.py` | Web search for evidence |
+| `doc_parsing.py` | Turns PDF, TXT, MD and DOCX files into page-by-page text |
+| `doc_store.py` | Splits and embeds documents; two-stage retrieval |
+| `verification_signals.py` | Computes the signals and features and calls the MLP for a verdict |
+| `source_fetcher.py` | Downloads source pages (PDFs included) and locates the LLM's quote in them |
+| `nli_verifier.py` | The NLI model |
+| `numeric_check.py` | Checks numbers, percentages, years and dates |
+| `mlp_aggregator.py` | MLP definition and inference |
+| `llm_review.py` | LLM review and correction |
+| `rag_answer.py` | The three modes for answering questions about a document |
+| `llm_config.py` | Shared settings for every LLM call (reasoning effort) |
+| `verify_types.py` | Shared labels, feature names and data types |
+| `text_utils.py` | Sentence splitting, sliding windows, locating sentences in the text |
+| `insert_database_taskid.py`, `get_text_by_id.py`, `insert_claims_verdict.py`, `update_task_status.py` | Original database helpers: create a task, read its text, save verdicts, mark it complete |
 
-每个文件开头都有英文说明，写了它为什么存在、怎么工作以及可配置项，读代码时建议先看这部分。
+Every file starts with a short description of why it exists, how it works and what can be configured. Reading that first is the quickest way into the code.
 
-### 4.2 读代码的推荐顺序
+### 4.2 Suggested reading order
 
-1. `backend/router/interface.py` 的 `process_verification()`：一个任务从头到尾经过哪些步骤。
-2. `backend/service/evidence_search.py` 的 `_check_claim()`：一条 claim 的完整处理过程。
-3. `backend/service/verification_signals.py`：信号怎么计算、特征怎么组合、MLP 怎么介入。
-4. 再按兴趣看各个模型模块。
+1. `process_verification()` in `backend/router/interface.py`: every step a task goes through.
+2. `_check_claim()` in `backend/service/evidence_search.py`: everything that happens to one claim.
+3. `backend/service/verification_signals.py`: how signals are computed, how features are assembled, and where the MLP comes in.
+4. Then any of the model modules.
 
 ---
 
-## 5. 数据库
+## 5. Database
 
-| 表 | 内容 | 主要字段 |
+| Table | Holds | Main columns |
 | --- | --- | --- |
-| `verification_task` | 一次核查任务 | `original_text`、`status`（pending / completed / failed）、`document_id`、`summary` |
-| `claim` | 任务中的每条 claim | `verdict`、`confidence_score`、`verify_method`、`mlp_verdict`、`explanation`、`correction`、`start_offset`、`end_offset`、`features` |
-| `evidence` | 每条 claim 的证据 | `source_title`、`source_url`、`evidence_text`、`relation`、`llm_relation`、`source_passage`、`quote_match`、NLI 三类概率、`numeric_status`、`chunk_id`、`page` |
-| `document` | 上传的文档 | `filename`、`n_pages`、`n_chunks`、`embed_model` |
-| `document_chunk` | 文档切块 | `text`、`page`、`embedding`（float32 向量） |
+| `verification_task` | One check | `original_text`, `status` (pending, completed or failed), `document_id`, `summary` |
+| `claim` | Each claim in a task | `verdict`, `confidence_score`, `verify_method`, `mlp_verdict`, `explanation`, `correction`, `start_offset`, `end_offset`, `features` |
+| `evidence` | Each claim's evidence | `source_title`, `source_url`, `evidence_text`, `relation`, `llm_relation`, `source_passage`, `quote_match`, the three NLI probabilities, `numeric_status`, `chunk_id`, `page` |
+| `document` | Uploaded documents | `filename`, `n_pages`, `n_chunks`, `embed_model` |
+| `document_chunk` | Document passages | `text`, `page`, `embedding` (a float32 vector) |
 
-`verify_method` 的取值：`mlp`（MLP 判定）、`llm_review`（LLM 复核后的判定）、`rules`（没有 MLP 模型时的规则判定）、`no_evidence`（没找到证据）、`llm`（核查层出错，回退到搜索时 LLM 的判断）。
+Values of `verify_method`: `mlp` (decided by the MLP), `llm_review` (decided by the LLM after review), `rules` (decided by the rules because no MLP is available), `no_evidence` (no evidence found), `llm` (the verification layer failed, so the search LLM's own judgment is used).
 
-修改表结构时：在 `practice/models.py` 改模型，同时在 `migrations/` 新增一个带编号的 SQL 文件（如 `004_xxx.sql`），组员拉代码后运行 `setup_db.py` 即可同步。
+To change the schema, edit the model in `practice/models.py` and add a numbered SQL file to `migrations/` (for example `004_something.sql`). Teammates then run `setup_db.py` after pulling.
 
 ---
 
-## 6. 接口一览
+## 6. API
 
-完整的请求和返回格式可以在 http://127.0.0.1:8000/docs 查看并直接调用。
+Full request and response formats are at http://127.0.0.1:8000/docs, where you can also try every endpoint.
 
-| 接口 | 作用 |
+| Endpoint | Purpose |
 | --- | --- |
-| `POST /api/verify` | 提交文字核查，返回 `task_id`。可选参数 `document_id`：传了就用文档做证据 |
-| `GET /api/verify/{task_id}` | 查询任务。完成后返回每条 claim 的判定、置信度、修正句和在原文中的位置 |
-| `GET /api/claims/{claim_id}` | 单条 claim 的详情，包括全部证据和核查信号 |
-| `GET /api/history` | 历史任务列表 |
-| `POST /api/documents` | 上传文档（PDF、TXT、MD、DOCX，最大 20 MB） |
-| `GET /api/documents` | 已上传的文档 |
-| `POST /api/ask` | 对文档提问并自动核查回答，`mode` 可选 `rag`、`perturbed`、`closed_book` |
+| `POST /api/verify` | Submits a text to check and returns a `task_id`. With the optional `document_id`, the document is used as evidence |
+| `GET /api/verify/{task_id}` | Returns the task. Once complete, it includes each claim's verdict, confidence, correction and position in the text |
+| `GET /api/claims/{claim_id}` | One claim in detail, with all its evidence and signals |
+| `GET /api/history` | Past tasks |
+| `POST /api/documents` | Uploads a document (PDF, TXT, MD or DOCX, up to 20 MB) |
+| `GET /api/documents` | Uploaded documents |
+| `POST /api/ask` | Asks a document a question and checks the answer; `mode` is `rag`, `perturbed` or `closed_book` |
 
 ---
 
-## 7. 配置项
+## 7. Configuration
 
-都是环境变量，不设置就用默认值。临时修改可以在启动后端前执行，例如 `$env:REVIEW_THRESHOLD="0.6"`，只对当前终端有效。
+All settings are environment variables with defaults. To change one for a single session, set it before starting the server, for example `$env:REVIEW_THRESHOLD="0.6"`. It then applies to that terminal only, until you remove it or close the terminal.
 
-| 变量 | 默认值 | 作用 |
+| Variable | Default | Effect |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | 无 | 必填 |
-| `REVIEW_THRESHOLD` | `0.7` | MLP 置信度低于此值时交给 LLM 复核。调低更快更省钱，调高更准 |
-| `REVIEW_ENABLED` | `1` | 设为 `0` 关闭 LLM 复核，用于对比实验 |
-| `VERDICT_BACKEND` | `auto` | `rules` 强制用规则判定，用于对比实验 |
-| `VERIFY_WORKERS` | `4` | 同时处理的 claim 数 |
-| `LLM_REASONING_EFFORT` | `low` | LLM 推理强度；设为空值则使用模型默认值 |
-| `MAX_EVIDENCE` | `3` | 联网搜索时每条 claim 的来源数 |
-| `MAX_DOC_EVIDENCE` | `3` | 文档模式下每条 claim 的证据段数 |
-| `CLAIM_MODEL`、`EVIDENCE_MODEL`、`REVIEW_MODEL`、`ANSWER_MODEL` | `gpt-5-mini` | 各环节使用的 LLM |
-| `NLI_MODEL_NAME` | `roberta-large-mnli` | 换模型后需要重新训练 MLP |
-| `EMBEDDING_MODEL`、`RERANK_MODEL` | MiniLM 系列 | 换模型后需要重新上传文档 |
-| `MAX_UPLOAD_MB` | `20` | 上传文件大小上限 |
+| `OPENAI_API_KEY` | none | Required |
+| `REVIEW_THRESHOLD` | `0.7` | Claims below this MLP confidence go to the LLM for review. Lower is faster and cheaper; higher is more accurate |
+| `REVIEW_ENABLED` | `1` | `0` turns off the LLM review, for comparisons |
+| `VERDICT_BACKEND` | `auto` | `rules` forces the hand-written rules, for comparisons |
+| `VERIFY_WORKERS` | `4` | Claims checked at the same time |
+| `LLM_REASONING_EFFORT` | `low` | Reasoning effort for LLM calls; empty means the model's default |
+| `MAX_EVIDENCE` | `3` | Sources per claim in web mode |
+| `MAX_DOC_EVIDENCE` | `3` | Passages per claim in document mode |
+| `CLAIM_MODEL`, `EVIDENCE_MODEL`, `REVIEW_MODEL`, `ANSWER_MODEL` | `gpt-5-mini` | The LLM used at each step |
+| `NLI_MODEL_NAME` | `roberta-large-mnli` | Changing it requires retraining the MLP |
+| `EMBEDDING_MODEL`, `RERANK_MODEL` | MiniLM models | Changing them requires uploading documents again |
+| `MAX_UPLOAD_MB` | `20` | Upload size limit |
 
 ---
 
-## 8. MLP 训练与评测
+## 8. Training and evaluating the MLP
 
-仓库里已经有训练好的模型，**正常使用不需要重新训练**。以下情况需要重新训练：修改了特征（`verify_types.py` 里的 `FEATURE_NAMES`）、换了 NLI 模型、或者加入了新的标注数据。
+A trained model is included, so **normal use needs no training**. Retrain when you change the features (`FEATURE_NAMES` in `verify_types.py`), switch the NLI model, or add new labelled data.
 
-### 8.1 用公开数据训练
+### 8.1 Training on public data
 
 ```powershell
-python ml\build_training_data.py --n 6000     # 构造训练集，CPU 约半小时，显卡几分钟
-python ml\train_mlp.py                         # 训练并输出对比结果
+python ml\build_training_data.py --n 6000     # build the training set: about 30 min on CPU, a few on a GPU
+python ml\train_mlp.py                         # train and print the comparison
 ```
 
-训练数据来自 VitaminC 数据集（维基百科的 claim 与证据，大量样本只改了一个数字或日期）。线上的一些条件是静态数据集里没有的，比如网页抓取失败、LLM 编造引用、文档模式，这些都做了模拟，具体见 `build_training_data.py` 开头的说明。
+The training data comes from VitaminC, a dataset of Wikipedia claims and evidence in which many pairs differ by a single number or date. Conditions a static dataset lacks, such as failed page downloads, invented quotes and document mode, are simulated; `build_training_data.py` explains how at the top.
 
-训练结束会打印两张表：MLP 与三个基线（规则、纯 NLI、纯 LLM）的准确率对比，以及不同置信度阈值下 MLP 直接处理的比例、准确率和需要调用 LLM 的比例。
+Training ends with two tables: the MLP's accuracy next to three baselines (rules, NLI only, LLM only), and, for each confidence threshold, the share of claims the MLP decides itself, its accuracy on them, and the share sent to the LLM.
 
-### 8.2 用真实数据微调和评测
+### 8.2 Generating labelled real data
 
-合成数据上的指标偏乐观，汇报中最有说服力的是真实数据：
+Synthetic results are optimistic. `generate_real_data.py` creates labelled examples from real runs of the pipeline, with no hand labelling: claims from RAG answers are labelled supported; claims holding a fact changed by the perturbed mode are labelled contradicted; claims from added sentences about topics the document never mentions are labelled neutral.
 
 ```powershell
-python scripts\export_features.py              # 导出系统跑过的 claim
+$env:REVIEW_ENABLED="0"; uvicorn backend.main:app      # the review does not affect features; turning it off saves money
+python ml\generate_real_data.py --document-id 2 --questions 20
+python ml\train_mlp.py --extra-csv ml\data\generated_real.csv
 ```
 
-打开 `ml/data/real_to_label.csv`，填写 `label` 列（`supports` 为真，`contradicts` 为假，`neutral` 为无法判断），另存为 `ml/data/labeled_real.csv`。**用 Excel 编辑时要选 "CSV UTF-8" 格式保存**。然后：
+**Generate training data from a different document than the one you evaluate on.** For example, generate from a real 10-K and evaluate on the Lumora sample report. The labels come from rules, so a few will be wrong: read the sample the script prints before training. Afterwards, restart the server in a **new terminal** so `REVIEW_ENABLED` is back to its default.
+
+### 8.3 Comparing configurations
+
+`compare_configs.py` checks the four Lumora test texts, whose answers are known, under one configuration at a time. Restart the server between runs:
+
+```powershell
+uvicorn backend.main:app
+python scripts\compare_configs.py --label full
+
+$env:REVIEW_ENABLED="0"; uvicorn backend.main:app
+python scripts\compare_configs.py --label no_review
+
+$env:VERDICT_BACKEND="rules"; $env:REVIEW_ENABLED="0"; uvicorn backend.main:app
+python scripts\compare_configs.py --label rules_only
+
+python scripts\compare_configs.py --summarize
+```
+
+The summary lists accuracy, LLM reviews and time per text for each configuration. The test set is small (about 11 claims), so treat differences of one or two claims as noise.
+
+### 8.4 Hand labelling
+
+```powershell
+python scripts\export_features.py              # export the claims the system has checked
+```
+
+Open `ml/data/real_to_label.csv` and fill in the `label` column (`supports` if the claim is true, `contradicts` if false, `neutral` if it cannot be decided), then save it as `ml/data/labeled_real.csv`. **In Excel, save as "CSV UTF-8".** Then:
 
 ```powershell
 python ml\train_mlp.py --extra-csv ml\data\labeled_real.csv
 ```
 
-输出里的 "real pipeline output" 一节就是真实评测结果，其中 `llm_only` 是原版纯 LLM 方案的表现，可以直接和 MLP 对比。
+The "real pipeline output" section of the results is the evaluation on real data; its `llm_only` row is the original LLM-only approach, for direct comparison with the MLP.
 
 ---
 
-## 9. 常见问题
+## 9. Common problems
 
-### 9.1 启动时报 `Missing credentials ... OPENAI_API_KEY`
+### 9.1 `Missing credentials ... OPENAI_API_KEY` at start-up
 
-当前终端读不到 key。执行 `echo $env:OPENAI_API_KEY` 确认。用了 `setx` 之后要关掉 VS Code 整个重开。临时办法：在当前终端执行 `$env:OPENAI_API_KEY="sk-..."` 后再启动。
+The terminal cannot see the key. Check with `echo $env:OPENAI_API_KEY`. After `setx`, close and reopen VS Code entirely. As a quick fix, run `$env:OPENAI_API_KEY="sk-..."` in the current terminal, then start the server.
 
-### 9.2 `Can't connect to MySQL server` 或 `由于目标计算机积极拒绝`
+### 9.2 `Can't connect to MySQL server` or "the target machine actively refused it"
 
-MySQL 服务没启动或没安装。运行 `Get-Service *mysql*` 查看：状态为 Stopped 时，用管理员 PowerShell 执行 `Start-Service MySQL80`（以列出的服务名为准）；什么都没列出说明还没安装。
+MySQL is not running or not installed. Run `Get-Service *mysql*`: if the service is Stopped, start it from an administrator PowerShell with `Start-Service MySQL80` (use the name listed); if nothing is listed, MySQL is not installed.
 
-### 9.3 `mysql` 命令找不到 / PowerShell 不支持 `<`
+### 9.3 `mysql` is not recognized, or PowerShell rejects `<`
 
-不需要用 mysql 命令行，所有数据库操作都通过 `python scripts\setup_db.py` 完成。
+You don't need the mysql command line: every database step goes through `python scripts\setup_db.py`.
 
-### 9.4 任务一直是 pending
+### 9.4 A task stays pending
 
-- 第一次核查要下载模型，可能需要几分钟，看终端有没有在输出。
-- `--reload` 模式下，任务运行期间修改了 `.py` 文件，服务会自动重启，正在运行的任务被中断，状态会永远停在 pending，重新提交即可。
-- 任务出错会变成 `failed`，终端会打印 `Verification task N failed` 和详细错误。
+- The first check downloads models and can take a few minutes; see whether the terminal is still printing.
+- In `--reload` mode, editing a `.py` file while a task runs restarts the server and kills the task, which then stays pending forever. Submit it again.
+- A task that fails shows `failed`, and the terminal prints `Verification task N failed` with the details.
 
-### 9.5 判定方式一直是 `rules`，不是 `mlp`
+### 9.5 Verdicts say "decided by fallback rules", or corrections are missing
 
-MLP 模型文件不存在，或者特征和代码对不上（终端会提示 `trained on a different feature set`）。按第 8.1 节重新训练。
+Usually a setting from a comparison run is still active in the terminal that started the server: `VERDICT_BACKEND=rules` forces the rules, and `REVIEW_ENABLED=0` turns off the review, so no corrections are written. Clear them and restart:
 
-### 9.6 想用显卡加速
+```powershell
+Remove-Item Env:VERDICT_BACKEND, Env:REVIEW_ENABLED -ErrorAction SilentlyContinue
+uvicorn backend.main:app --reload
+```
 
-1. `nvidia-smi` 确认有 NVIDIA 显卡，记下右上角的 CUDA Version。
+Or start the server from a new terminal.
+
+### 9.6 Verdicts always use `rules` even in a fresh terminal
+
+The MLP model file is missing, or its features don't match the code (the terminal says `trained on a different feature set`). Retrain as in section 8.1.
+
+### 9.7 Using a GPU
+
+1. Run `nvidia-smi` to confirm an NVIDIA GPU, and note the CUDA Version in the top right.
 2. `pip uninstall torch -y`
-3. 到 pytorch.org 首页的安装选择器，选 Windows、Pip、不高于上面版本号的 CUDA，复制生成的命令安装。
-4. `python -c "import torch; print(torch.cuda.is_available())"` 输出 `True` 即可。代码不用改，模型会自动使用显卡。
+3. On pytorch.org, use the install selector: Windows, Pip, and a CUDA version no higher than the one above. Run the command it generates.
+4. `python -c "import torch; print(torch.cuda.is_available())"` should print `True`. No code changes are needed; the models use the GPU automatically.
 
-### 9.7 网页打不开（`{"detail":"Not Found"}`）
+### 9.8 The web page shows `{"detail":"Not Found"}`
 
-确认 `frontend/verity.html` 存在，并且 `backend/main.py` 里在 `app.include_router(...)` 之后有：
+Check that `frontend/verity.html` exists and that `backend/main.py` has these lines after `app.include_router(...)`:
 
 ```python
 from fastapi.staticfiles import StaticFiles
 app.mount("/app", StaticFiles(directory="frontend", html=True), name="frontend")
 ```
 
-### 9.8 C 盘空间不够
+### 9.9 Not enough space on drive C
 
-模型默认下载到 `C:\Users\你的用户名\.cache\huggingface`。执行 `setx HF_HOME "D:\hf_cache"` 并重开终端，可以换到其他盘。
+Models download to `C:\Users\<your user name>\.cache\huggingface` by default. Run `setx HF_HOME "D:\hf_cache"` and reopen the terminal to use another drive.
 
-### 9.9 中文乱码或 `UnicodeEncodeError`
+### 9.10 Garbled characters or `UnicodeEncodeError`
 
-执行 `setx PYTHONUTF8 1` 并重开终端。
+Run `setx PYTHONUTF8 1` and reopen the terminal.
 
-### 9.10 想看每一步花了多少时间
+### 9.11 Seeing where the time goes
 
-`backend/main.py` 开头有 `logging.basicConfig(level=logging.INFO, ...)`，终端会打印每条 claim 的耗时，例如 `Claim 50 checked in 27.9s (retrieve 19.3s, verify 4.4s, review 4.3s)`。联网搜索通常占大头，这是 OpenAI API 本身的速度。
-
----
-
-## 10. 团队协作约定
-
-- **在分支上开发**，测试通过后再通过 Pull Request 合并到 main。
-- **不要提交** `.venv/`、`__pycache__/`、`ml/data/*.csv`（已写进 `.gitignore`）。
-- **不要把 API key 写进代码**，所有代码都从环境变量读取。
-- **改表结构要同时加迁移文件**，见第 5 节。
-- **改了特征要重新训练并提交新模型**，否则其他人拉代码后会回退到规则判定。
+`backend/main.py` starts with `logging.basicConfig(level=logging.INFO, ...)`, so the terminal prints timings for every claim, for example `Claim 50 checked in 27.9s (retrieve 19.3s, verify 4.4s, review 4.3s)`. The web search usually takes most of it; that is the speed of the OpenAI API itself.
 
 ---
 
-## 11. 已知限制
+## 10. Team conventions
 
-- NLI、embedding 和 re-ranker 默认都是英文模型，中文文本的效果没有保证。
-- 扫描版 PDF 没有文字层，需要先 OCR。
-- 联网模式下，一条 claim 的检索就要 20 秒左右，速度受 OpenAI API 限制。
-- 较新的模型在 `closed_book` 模式下倾向于拒绝回答，演示时建议用 `perturbed` 模式。
-- MLP 主要用合成数据训练，文档模式下置信度偏低、交给 LLM 复核的比例偏高。加入真实标注数据后会改善。
-- 数据库连接串目前写在 `practice/database.py` 里，部署到公共环境前应改为从环境变量读取。
+- **Work on a branch** and merge into main through a pull request once tests pass.
+- **Don't commit** `.venv/`, `__pycache__/` or `ml/data/*.csv` (already in `.gitignore`).
+- **Never put an API key in the code**; everything reads it from the environment.
+- **Add a migration file whenever you change the schema**, see section 5.
+- **Retrain and commit the new model whenever you change the features**, or everyone else falls back to the rules after pulling.
+
+---
+
+## 11. Known limitations
+
+- The NLI, embedding and re-ranking models are English models; results on other languages are not guaranteed.
+- Scanned PDFs have no text layer and need OCR first.
+- In web mode, retrieval alone takes about 20 seconds per claim, limited by the OpenAI API.
+- Recent models tend to refuse in `closed_book` mode; use `perturbed` mode for demos.
+- The MLP was trained mostly on synthetic data. On real documents it can be unsure and send many claims to the LLM; training on generated real data (section 8.2) helps.
+- The evaluation sets are small; treat small differences between configurations with caution.
+- The database connection string lives in `practice/database.py`; read it from an environment variable before deploying anywhere public.

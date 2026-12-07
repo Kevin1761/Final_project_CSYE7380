@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-02T00:31:32+00:00",
+  "trained_at": "2026-12-04T02:06:35+00:00",
   "features": [
     "has_source",
     "src_entail_max",
@@ -20,13 +20,13 @@
     32,
     16
   ],
-  "temperature": 1.0762,
-  "n_train": 4200,
+  "temperature": 1.0856,
+  "n_train": 4382,
   "test_synthetic": {
     "mlp": {
       "n": 900,
-      "accuracy": 0.66,
-      "macro_f1": 0.6594
+      "accuracy": 0.6522,
+      "macro_f1": 0.6516
     },
     "step1_rules": {
       "n": 900,
@@ -51,54 +51,116 @@
       ],
       "matrix": [
         [
-          214,
-          39,
-          47
+          205,
+          45,
+          50
         ],
         [
-          54,
-          198,
-          48
+          51,
+          204,
+          45
         ],
         [
           63,
-          55,
-          182
+          59,
+          178
         ]
       ]
     },
     "coverage": [
       {
         "threshold": 0.5,
-        "decided_by_mlp": 0.7344,
-        "accuracy_on_decided": 0.7383,
-        "sent_to_llm": 0.2656
+        "decided_by_mlp": 0.7678,
+        "accuracy_on_decided": 0.7279,
+        "sent_to_llm": 0.2322
       },
       {
         "threshold": 0.6,
-        "decided_by_mlp": 0.5378,
-        "accuracy_on_decided": 0.8037,
-        "sent_to_llm": 0.4622
+        "decided_by_mlp": 0.5656,
+        "accuracy_on_decided": 0.7937,
+        "sent_to_llm": 0.4344
       },
       {
         "threshold": 0.7,
-        "decided_by_mlp": 0.3678,
-        "accuracy_on_decided": 0.861,
-        "sent_to_llm": 0.6322
+        "decided_by_mlp": 0.3811,
+        "accuracy_on_decided": 0.8426,
+        "sent_to_llm": 0.6189
       },
       {
         "threshold": 0.8,
-        "decided_by_mlp": 0.2078,
-        "accuracy_on_decided": 0.9091,
-        "sent_to_llm": 0.7922
+        "decided_by_mlp": 0.2244,
+        "accuracy_on_decided": 0.8911,
+        "sent_to_llm": 0.7756
       },
       {
         "threshold": 0.9,
-        "decided_by_mlp": 0.0867,
-        "accuracy_on_decided": 0.9359,
-        "sent_to_llm": 0.9133
+        "decided_by_mlp": 0.0811,
+        "accuracy_on_decided": 0.9041,
+        "sent_to_llm": 0.9189
       }
     ]
   },
-  "test_real": null
+  "test_real": {
+    "mlp": {
+      "n": 40,
+      "accuracy": 0.875,
+      "macro_f1": 0.7113
+    },
+    "confusion_matrix_mlp": {
+      "labels": [
+        "supports",
+        "contradicts",
+        "neutral"
+      ],
+      "matrix": [
+        [
+          25,
+          0,
+          1
+        ],
+        [
+          2,
+          1,
+          2
+        ],
+        [
+          0,
+          0,
+          9
+        ]
+      ]
+    },
+    "coverage": [
+      {
+        "threshold": 0.5,
+        "decided_by_mlp": 0.875,
+        "accuracy_on_decided": 0.9429,
+        "sent_to_llm": 0.125
+      },
+      {
+        "threshold": 0.6,
+        "decided_by_mlp": 0.8,
+        "accuracy_on_decided": 0.9375,
+        "sent_to_llm": 0.2
+      },
+      {
+        "threshold": 0.7,
+        "decided_by_mlp": 0.7,
+        "accuracy_on_decided": 0.9643,
+        "sent_to_llm": 0.3
+      },
+      {
+        "threshold": 0.8,
+        "decided_by_mlp": 0.425,
+        "accuracy_on_decided": 1.0,
+        "sent_to_llm": 0.575
+      },
+      {
+        "threshold": 0.9,
+        "decided_by_mlp": 0.0,
+        "accuracy_on_decided": null,
+        "sent_to_llm": 1.0
+      }
+    ]
+  }
 }

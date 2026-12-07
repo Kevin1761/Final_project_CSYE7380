@@ -1,0 +1,92 @@
+{
+  "label": "full",
+  "settings": {
+    "REVIEW_ENABLED": null,
+    "VERDICT_BACKEND": null,
+    "REVIEW_THRESHOLD": null
+  },
+  "claims": [
+    {
+      "text": "Lumora Robotics reported revenue of $1.84 billion in 2025",
+      "expected": "supports",
+      "verdict": "contradicts",
+      "confidence": 0.7541,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora Robotics' revenue in 2025 was up 14% from the prior year",
+      "expected": "supports",
+      "verdict": "supports",
+      "confidence": 0.9837,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora Robotics' net income rose to $252 million",
+      "expected": "contradicts",
+      "verdict": "contradicts",
+      "confidence": 0.944,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora Robotics acquired Fieldsense for $95 million in July 2025",
+      "expected": "supports",
+      "verdict": "supports",
+      "confidence": 0.7391,
+      "method": "rules"
+    },
+    {
+      "text": "Agricultural Systems was Lumora's fastest-growing segment in 2025.",
+      "expected": "contradicts",
+      "verdict": "contradicts",
+      "confidence": 0.9899,
+      "method": "rules"
+    },
+    {
+      "text": "Warehouse Automation revenue declined during 2025.",
+      "expected": "contradicts",
+      "verdict": "contradicts",
+      "confidence": 0.9976,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora launched the Atlas-7 picking robot in March 2024.",
+      "expected": "contradicts",
+      "verdict": "contradicts",
+      "confidence": 0.9723,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora was founded in 2009 in Boston.",
+      "expected": "contradicts",
+      "verdict": "contradicts",
+      "confidence": 0.999,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora will open a new plant in Monterrey, Mexico, in 2026, creating 900 jobs.",
+      "expected": "supports",
+      "verdict": "supports",
+      "confidence": 0.7962,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora plans to enter the Japanese market next year.",
+      "expected": "contradicts",
+      "verdict": "contradicts",
+      "confidence": 0.6186,
+      "method": "rules"
+    },
+    {
+      "text": "Lumora's CEO expects revenue to double by 2028.",
+      "expected": "neutral",
+      "verdict": "neutral",
+      "confidence": 0.9163,
+      "method": "rules"
+    }
+  ],
+  "n_labelled": 11,
+  "correct": 10,
+  "accuracy": 0.9091,
+  "llm_reviews": 0,
+  "seconds_per_text": 14.3
+}

@@ -33,7 +33,7 @@ class VerifyRequest(BaseModel):
 class AskRequest(BaseModel):
     document_id: int
     question: str
-    mode: Literal["rag", "closed_book"] = "rag"
+    mode: Literal["rag", "closed_book", "perturbed"] = "rag"
 
 
 def _require_document(document_id: int) -> None:
@@ -229,7 +229,8 @@ def ask(request: AskRequest, background_tasks: BackgroundTasks):
     """Answer a question about a document, then verify the answer against it.
 
     mode "rag" answers from retrieved excerpts; "closed_book" answers without
-    the document, which makes hallucinated details easy to show in a demo.
+    the document; "perturbed" plants two known errors in a correct answer and
+    returns them as planted_errors, an answer key for the demo.
     """
     from backend.service.rag_answer import answer_question
 
