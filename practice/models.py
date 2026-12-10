@@ -54,6 +54,10 @@ class Claim(Base):
     mlp_verdict: Mapped[str | None] = mapped_column(String(30), nullable=True)    # verdict before LLM review
     explanation: Mapped[str | None] = mapped_column(Text, nullable=True)          # why, citing evidence [1], [2]
 
+    # Re-retrieval agent
+    agent_trace: Mapped[list | None] = mapped_column(JSON, nullable=True)         # the agent's steps; null without the agent
+    searches: Mapped[int | None] = mapped_column(Integer, nullable=True)          # evidence searches run for this claim
+
 
 class Evidence(Base):
     __tablename__ = "evidence"

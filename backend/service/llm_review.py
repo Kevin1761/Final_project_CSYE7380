@@ -96,15 +96,18 @@ def review_claim(
     confidence: float,
     method: str,
     passages: List[Dict],
+    force: bool = False,
 ) -> Optional[Dict]:
     """Review and/or repair one claim.
 
     passages: [{"title": str, "url": str, "text": str}, ...] (original page text).
+    force:    review even if the verifier is confident. The re-retrieval agent
+              sets it when a claim is still unsettled after its last search.
     Returns None when no LLM call is needed, otherwise a dict with the final
     verdict, confidence, method, explanation and correction.
     """
     passages = [p for p in passages if (p.get("text") or "").strip()]
-    review = needs_review(confidence, method)
+    review = force or needs_review(confidence, method)
     repair = verdict == "contradicts"
     if not REVIEW_ENABLED or not passages or not (review or repair):
         return None

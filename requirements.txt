@@ -28,3 +28,5 @@ sentence-transformers>=2.7   # embedding model and cross-encoder re-ranker
 pypdf>=4.0                   # PDF text extraction (uploads and PDF web sources)
 python-multipart             # required by FastAPI for file uploads
 python-docx                  # DOCX uploads
+# Re-retrieval agent (optional: only needed with VERITY_AGENT=1 or the page's agent checkbox)
+langgraph>=1.0

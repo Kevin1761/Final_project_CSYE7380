@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Dict, List, Optional
 
+from backend.service.evidence_sources import find_evidence
 from backend.service.llm_review import review_claim
-from backend.service.llm_websearch import retrieve_evidence
 from backend.service.verification_signals import verify_claim
 from backend.service.verify_types import combine_relations
 from backend.vo.obj import claims_id_verification, claims_judgement
@@ -15,40 +15,33 @@ from practice.models import Claim, Evidence
 
 log = logging.getLogger(__name__)
 
-MAX_DOC_EVIDENCE = int(os.getenv("MAX_DOC_EVIDENCE", "3"))
 # Claims are independent, so they are checked in parallel. Most of the time is
 # spent waiting for the LLM API and web pages, which threads handle well.
 VERIFY_WORKERS = int(os.getenv("VERIFY_WORKERS", "4"))
 
 
-def _web_items(claim_text: str) -> List[Dict]:
-    return [
-        {"kind": "web", "source_title": ev.source_title, "source_url": ev.source_url,
-         "evidence_text": ev.evidence_text, "relation": ev.relation, "chunk_id": None, "page": None}
-        for ev in retrieve_evidence(claim_text)
-    ]
+def _check_claim(claim_id: int, claim_text: str, document_id: Optional[int], use_agent: bool = False) -> Dict:
+    """Retrieve, verify and review one claim. Runs in a worker thread: no DB access here.
 
+    With use_agent, the LangGraph re-retrieval agent (verify_agent.py) runs
+    instead and may search again when the first evidence is weak. If the agent
+    itself fails, the claim falls back to the single-search pipeline below.
+    """
+    if use_agent:
+        try:
+            from backend.service.verify_agent import run_agent
 
-def _document_items(document_id: int, claim_text: str) -> List[Dict]:
-    from backend.service import doc_store  # lazy: loads embedding models on first use
+            return run_agent(claim_id, claim_text, document_id)
+        except Exception:
+            log.exception("Agent failed for claim %s; falling back to a single search", claim_id)
 
-    items = []
-    for hit in doc_store.search(document_id, claim_text, top_k=MAX_DOC_EVIDENCE):
-        title = f"{hit['filename']}, page {hit['page']}" if hit["page"] else hit["filename"]
-        items.append({"kind": "document", "source_title": title[:255], "source_url": None,
-                      "evidence_text": hit["text"], "relation": None,
-                      "chunk_id": hit["chunk_id"], "page": hit["page"]})
-    return items
-
-
-def _check_claim(claim_id: int, claim_text: str, document_id: Optional[int]) -> Dict:
-    """Retrieve, verify and review one claim. Runs in a worker thread: no DB access here."""
     timings: Dict[str, float] = {}
-    result: Dict = {"claim_id": claim_id, "items": [], "checked": None, "reviewed": None}
+    result: Dict = {"claim_id": claim_id, "items": [], "checked": None, "reviewed": None,
+                    "trace": None, "searches": 1}
 
     t = time.perf_counter()
     try:
-        result["items"] = _document_items(document_id, claim_text) if document_id else _web_items(claim_text)
+        result["items"] = find_evidence(claim_text, document_id)
     except Exception:
         log.exception("Evidence retrieval failed for claim %s", claim_id)
     timings["retrieve"] = time.perf_counter() - t
@@ -101,13 +94,15 @@ def _apply_signals(evidence: Evidence, signals: dict) -> None:
     evidence.numeric_status = signals["numeric"]["status"]
 
 
-def evidence_search(claims_record: list, document_id: Optional[int] = None) -> claims_judgement:
+def evidence_search(claims_record: list, document_id: Optional[int] = None,
+                    use_agent: Optional[bool] = None) -> claims_judgement:
     """
     For each claim, in parallel:
       1. retrieve evidence: from the uploaded document when document_id is
          given (Step 4), otherwise with the LLM web search;
       2. verify it with NLI + number checks + source lookup + MLP;
-      3. if the MLP is unsure, or the claim is contradicted, let the LLM
+      3. with use_agent, let the agent search again while the MLP is unsure;
+      4. if the MLP is unsure, or the claim is contradicted, let the LLM
          review the original passages and write a correction.
     Results are then written to the database in one transaction. A failure in
     any step affects only that claim, never the whole task.
@@ -115,11 +110,15 @@ def evidence_search(claims_record: list, document_id: Optional[int] = None) -> c
     if not claims_record:
         return claims_judgement(claim_judgement=[])
 
+    if use_agent is None:
+        from backend.service.verify_agent import AGENT_DEFAULT
+        use_agent = AGENT_DEFAULT
+
     start = time.perf_counter()
     workers = max(1, min(VERIFY_WORKERS, len(claims_record)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(
-            lambda c: _check_claim(c["claim_id"], c["claim_text"], document_id), claims_record
+            lambda c: _check_claim(c["claim_id"], c["claim_text"], document_id, use_agent), claims_record
         ))
     log.info("Checked %d claims in %.1fs with %d workers", len(results), time.perf_counter() - start, workers)
 
@@ -143,6 +142,9 @@ def evidence_search(claims_record: list, document_id: Optional[int] = None) -> c
             ]
             session.add_all(rows)
             claim_row = session.get(Claim, claim_id)
+            if claim_row is not None:
+                claim_row.agent_trace = res.get("trace")
+                claim_row.searches = res.get("searches")
 
             verdict = combine_relations([it["relation"] for it in items])  # LLM-only fallback
             if checked is None:

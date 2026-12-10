@@ -170,12 +170,11 @@ def decide(features: Dict[str, float], signals: List[Dict]) -> Tuple[str, float,
     return verdict, confidence, "rules", None
 
 
-def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
-    """Main entry point: verify one claim against its evidence list.
+def evidence_signals(claim_text: str, evidences: List[Dict]) -> List[Dict]:
+    """Signals for each evidence item with non-empty text, in order.
 
-    Evidence with empty text is skipped. With no usable evidence at all the
-    verdict is "neutral" with confidence 0, so Step 3 escalates it instead of
-    the MLP guessing confidently from an all-zero feature vector.
+    Callers that keep their evidence lists free of empty items (evidence_search
+    and the agent both do) get exactly one signal per item.
     """
     usable = [ev for ev in evidences if (ev.get("evidence_text") or "").strip()]
 
@@ -186,7 +185,7 @@ def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
         with ThreadPoolExecutor(max_workers=len(urls)) as pool:
             list(pool.map(fetch_page_text, urls))
 
-    signals = [
+    return [
         compute_document_signals(claim_text, ev["evidence_text"])
         if ev.get("kind") == "document"
         else compute_evidence_signals(
@@ -197,6 +196,15 @@ def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
         )
         for ev in usable
     ]
+
+
+def verdict_from_signals(signals: List[Dict]) -> Dict:
+    """Features, verdict and confidence for a claim's full list of signals.
+
+    With no signals at all the verdict is "neutral" with confidence 0, so the
+    claim is escalated instead of the MLP guessing confidently from an all-zero
+    feature vector.
+    """
     features = build_features(signals)
     if signals:
         verdict, confidence, method, probs = decide(features, signals)
@@ -210,3 +218,12 @@ def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
         "features": features,
         "evidence_signals": signals,
     }
+
+
+def verify_claim(claim_text: str, evidences: List[Dict]) -> Dict:
+    """Main entry point: verify one claim against its evidence list.
+
+    Evidence with empty text is skipped. The re-retrieval agent calls the two
+    halves separately so it only computes signals for newly found evidence.
+    """
+    return verdict_from_signals(evidence_signals(claim_text, evidences))

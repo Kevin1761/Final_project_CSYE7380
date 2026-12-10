@@ -14,6 +14,11 @@ configuration, restarting the backend in between (PowerShell):
          $env:VERDICT_BACKEND="rules"; $env:REVIEW_ENABLED="0"; uvicorn backend.main:app
          python scripts/compare_configs.py --label rules_only
 
+  4. Full system plus the re-retrieval agent (no restart needed, the flag
+     is sent with each request):
+         uvicorn backend.main:app
+         python scripts/compare_configs.py --label agent --agent
+
   Then print the comparison table:
          python scripts/compare_configs.py --summarize
 
@@ -86,9 +91,10 @@ def ensure_document(requests):
     return r.json()["document_id"]
 
 
-def check(requests, text, document_id):
+def check(requests, text, document_id, agent=False):
     start = time.time()
-    r = requests.post(f"{BASE}/api/verify", json={"original_text": text, "document_id": document_id}, timeout=30)
+    r = requests.post(f"{BASE}/api/verify", json={"original_text": text, "document_id": document_id, "agent": agent},
+                      timeout=30)
     r.raise_for_status()
     task_id = r.json()["task_id"]
     while True:
@@ -102,7 +108,7 @@ def check(requests, text, document_id):
         time.sleep(2)
 
 
-def run(label):
+def run(label, agent=False):
     import requests
 
     try:
@@ -113,7 +119,7 @@ def run(label):
     claims, seconds = [], []
     for i, text in enumerate(TEXTS, 1):
         print(f"Text {i}/{len(TEXTS)} ...", end=" ", flush=True)
-        task, took = check(requests, text, document_id)
+        task, took = check(requests, text, document_id, agent)
         seconds.append(took)
         print(f"{len(task['claims'])} claims in {took:.0f}s")
         for c in task["claims"]:
@@ -123,18 +129,21 @@ def run(label):
                 "verdict": c["verdict"],
                 "confidence": c.get("confidence_score"),
                 "method": c.get("verify_method"),
+                "searches": c.get("searches") or 1,
             })
 
     labelled = [c for c in claims if c["expected"]]
     correct = sum(c["verdict"] == c["expected"] for c in labelled)
     result = {
         "label": label,
-        "settings": {k: os.getenv(k) for k in ("REVIEW_ENABLED", "VERDICT_BACKEND", "REVIEW_THRESHOLD")},
+        "settings": {**{k: os.getenv(k) for k in ("REVIEW_ENABLED", "VERDICT_BACKEND", "REVIEW_THRESHOLD")},
+                     "agent": agent},
         "claims": claims,
         "n_labelled": len(labelled),
         "correct": correct,
         "accuracy": round(correct / len(labelled), 4) if labelled else None,
         "llm_reviews": sum(c["method"] == "llm_review" for c in claims),
+        "searches": sum(c["searches"] for c in claims),
         "seconds_per_text": round(sum(seconds) / len(seconds), 1),
     }
     REPORTS.mkdir(parents=True, exist_ok=True)
@@ -142,11 +151,12 @@ def run(label):
     out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(f"\n{label}: {correct}/{len(labelled)} correct, {result['llm_reviews']} LLM reviews, "
-          f"{result['seconds_per_text']}s per text. Saved {out.relative_to(ROOT)}")
+          f"{result['searches']} searches, {result['seconds_per_text']}s per text. Saved {out.relative_to(ROOT)}")
     for c in claims:
         mark = "  " if not c["expected"] else ("OK" if c["verdict"] == c["expected"] else "XX")
         exp = c["expected"] or "unlabelled"
-        print(f"  [{mark}] {c['verdict']:<11} expected {exp:<11} via {c['method']}: {c['text']}")
+        extra = f", {c['searches']} searches" if c["searches"] > 1 else ""
+        print(f"  [{mark}] {c['verdict']:<11} expected {exp:<11} via {c['method']}{extra}: {c['text']}")
     unlabelled = [c for c in claims if not c["expected"]]
     if unlabelled:
         print(f"\n{len(unlabelled)} claim(s) matched no keyword and were left out of the accuracy. Check them by hand.")
@@ -157,25 +167,27 @@ def summarize():
     if not files:
         sys.exit("No results yet. Run with --label first.")
     rows = [json.loads(f.read_text(encoding="utf-8")) for f in files]
-    order = {"full": 0, "no_review": 1, "rules_only": 2}
+    order = {"agent": 0, "full": 1, "no_review": 2, "rules_only": 3}
     rows.sort(key=lambda r: order.get(r["label"], 9))
 
-    print("| Configuration | Correct | Accuracy | LLM reviews | Seconds per text |")
-    print("| --- | --- | --- | --- | --- |")
+    print("| Configuration | Correct | Accuracy | LLM reviews | Searches | Seconds per text |")
+    print("| --- | --- | --- | --- | --- | --- |")
     for r in rows:
         acc = f"{r['accuracy']:.0%}" if r["accuracy"] is not None else "-"
-        print(f"| {r['label']} | {r['correct']}/{r['n_labelled']} | {acc} | {r['llm_reviews']} | {r['seconds_per_text']} |")
+        searches = r.get("searches", "-")  # runs saved before the agent existed have no count
+        print(f"| {r['label']} | {r['correct']}/{r['n_labelled']} | {acc} | {r['llm_reviews']} | {searches} | {r['seconds_per_text']} |")
     print("\nTest set: the 4 texts in samples/Lumora_test_cases.md, checked against the sample report.")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--label", help="name of this configuration, e.g. full, no_review, rules_only")
+    ap.add_argument("--agent", action="store_true", help="turn on the re-retrieval agent for this run")
     ap.add_argument("--summarize", action="store_true", help="print the table comparing all saved runs")
     args = ap.parse_args()
     if args.summarize:
         summarize()
     elif args.label:
-        run(args.label)
+        run(args.label, args.agent)
     else:
         ap.print_help()
