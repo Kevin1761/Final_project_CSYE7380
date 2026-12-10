@@ -205,6 +205,7 @@ flowchart LR
 - **Reflect**: an LLM sees the claim, the evidence so far and the verifier's verdict, and either writes a sharper query (the primary source, the exact figure or date, the official page) or stops because the claim is settled or cannot be checked. A query that repeats an earlier one counts as stopping.
 - **Retrieve** skips pages or document passages already found, and **verify** computes signals only for the new evidence, then re-runs the MLP on everything found so far.
 - **Cost control**: settled claims never reach the reflection step, and searches are capped (two by default), so they cost exactly what they did without the agent.
+- **Unsettled claims always get the LLM review**: a claim still unsettled after the last search goes to the LLM even if the MLP is confident in "not enough evidence", because such a verdict can hide an indirect contradiction (the report says "no new countries in 2026"; the claim says "will enter Japan next year").
 - **Trace**: every step is saved in `claim.agent_trace` and shown in the evidence panel.
 - If the agent fails, or LangGraph is not installed, the claim falls back to the single-search pipeline.
 

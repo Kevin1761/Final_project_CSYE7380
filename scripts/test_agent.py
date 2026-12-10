@@ -45,8 +45,8 @@ def make_steps(searches, confidences, reflections, calls):
         calls.append(("reflect", decision, query))
         return SimpleNamespace(decision=decision, query=query, reason="test")
 
-    def review(claim, verdict, confidence, method, passages):
-        calls.append(("review", verdict, len(passages)))
+    def review(claim, verdict, confidence, method, passages, force=False):
+        calls.append(("review", verdict, len(passages), force))
         return None
 
     return AgentSteps(find_evidence, signals_for, verdict_from, reflect, review)
@@ -67,7 +67,7 @@ def test_confident_first_search_does_not_reflect():
     assert steps(result) == ["search", "verify"]
     assert result["searches"] == 1
     assert not any(c[0] == "reflect" for c in calls)
-    assert ("review", "supports", 2) in calls  # review still runs (it decides itself whether to call the LLM)
+    assert ("review", "supports", 2, False) in calls  # settled: review decides itself whether to call the LLM
 
 
 def test_unsure_then_search_again_then_confident():
@@ -91,6 +91,19 @@ def test_confident_not_enough_evidence_still_reflects():
     s.verdict_from = verdict_from
     result = run_agent(1, "claim", None, graph=build_graph(s, max_searches=2))
     assert steps(result) == ["search", "verify", "reflect", "search", "verify"]
+
+
+def test_unsettled_after_last_search_forces_review():
+    calls = []
+    s = make_steps([[ev(1)], [ev(2)]], [], [("search_again", "a sharper query")], calls)
+    verdicts = iter([("neutral", 0.9), ("neutral", 0.85)])
+
+    def verdict_from(signals):
+        v, c = next(verdicts)
+        return {"verdict": v, "confidence": c, "method": "mlp", "features": {}, "evidence_signals": signals}
+    s.verdict_from = verdict_from
+    run_agent(1, "Lumora plans to enter the Japanese market next year.", None, graph=build_graph(s, max_searches=2))
+    assert calls[-1] == ("review", "neutral", 2, True)
 
 
 def test_reflect_can_stop():

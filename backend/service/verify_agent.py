@@ -29,6 +29,8 @@ built as a LangGraph state graph:
 
 Cost control: reflection only runs for unsettled claims, and the number of
 searches is capped, so settled claims cost exactly what they did before.
+A claim still unsettled after its last search always gets the LLM review,
+even when the MLP is confident in "not enough evidence".
 
 Every decision is recorded in a trace (stored as claim.agent_trace), which the
 web page shows under the evidence.
@@ -80,7 +82,7 @@ class AgentSteps:
     signals_for: Callable      # (claim_text, items) -> one signal per item
     verdict_from: Callable     # (signals) -> verify result dict
     reflect: Callable          # (claim_text, document_id, checked, items, queries) -> Reflection-like
-    review: Callable           # (claim_text, verdict, confidence, method, passages) -> dict | None
+    review: Callable           # (claim_text, verdict, confidence, method, passages, force=bool) -> dict | None
 
 
 # ------------------------------------------------------------------ reflection
@@ -191,12 +193,13 @@ def build_graph(steps: AgentSteps, max_searches: int = MAX_SEARCHES, threshold: 
             "timings": _timed(state, "verify", t),
         }
 
+    def is_settled(checked: Dict) -> bool:
+        return (checked["method"] != "no_evidence"
+                and checked["verdict"] in ("supports", "contradicts")
+                and checked["confidence"] >= threshold)
+
     def after_verify(state: AgentState) -> str:
-        checked = state["checked"]
-        settled = (checked["method"] != "no_evidence"
-                   and checked["verdict"] in ("supports", "contradicts")
-                   and checked["confidence"] >= threshold)
-        if settled:
+        if is_settled(state["checked"]):
             return "review"
         return "reflect" if state["searches"] < max_searches else "review"
 
@@ -235,9 +238,15 @@ def build_graph(steps: AgentSteps, max_searches: int = MAX_SEARCHES, threshold: 
              "text": sig["source_passage"] or it["evidence_text"]}
             for it, sig in zip(state["items"], checked["evidence_signals"])
         ]
+        # A claim still unsettled after the last search gets the LLM review even
+        # if the MLP is confident: the agent already judged the evidence
+        # inconclusive, and a confident "not enough evidence" can hide an
+        # indirect contradiction the MLP cannot read (e.g. "no new countries
+        # in 2026" against "will enter Japan next year").
+        force = not is_settled(checked)
         try:
             reviewed = steps.review(state["claim_text"], checked["verdict"], checked["confidence"],
-                                    checked["method"], passages)
+                                    checked["method"], passages, force=force)
         except Exception:
             log.exception("LLM review failed for claim %s; keeping the MLP verdict", state.get("claim_id"))
             reviewed = None
