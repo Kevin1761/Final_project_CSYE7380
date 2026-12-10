@@ -112,6 +112,8 @@ It uploads the sample annual report, checks a text with one planted error agains
 
 **Reading the results**: green means the evidence supports the sentence; red with a wavy underline means the evidence contradicts it, and the red handwritten note is the correction; yellow with a dotted underline means there is not enough evidence. Click any highlighted sentence to see the verdict, its confidence, the reasoning and the original evidence on the right. Expand a source to see its signals, such as the NLI scores.
 
+**Let the agent search again when the evidence is weak**: with this box ticked, a claim whose first search does not settle it can be searched again with a sharper query (see [3.5](#35-re-retrieval-agent-langgraph)). The evidence panel then lists what the agent did: each search, each verdict, and why it searched again or stopped. Checks take longer, since some claims are searched twice.
+
 The confidence means different things depending on what decided the verdict:
 
 | Panel says | Where the confidence comes from |
@@ -183,6 +185,31 @@ The LLM is only called when it is worth it: when the MLP's confidence is below 0
 - **One feature code path for training and serving**: `assemble_signals()` is a pure function used both to build training data and in production, so features cannot drift apart.
 - **Failures stay local**: if retrieval, verification or review fails, only that claim is affected, never the whole task.
 
+### 3.5 Re-retrieval agent (LangGraph)
+
+The pipeline above searches once per claim. When that first search finds only tangential pages, or nothing, the claim can only end as "not enough evidence". The optional agent (`verify_agent.py`) lets the system decide for itself whether to search again. It is a LangGraph state graph around the same steps:
+
+```mermaid
+flowchart LR
+    S([start]) --> R[retrieve]
+    R --> V[verify<br/>NLI + MLP]
+    V -->|settled| W[review<br/>LLM]
+    V -->|unsettled, searches left| F[reflect<br/>LLM]
+    V -->|no searches left| W
+    F -->|search again with a new query| R
+    F -->|stop| W
+    W --> E([end])
+```
+
+- **Settled** means supported or contradicted with confidence at or above 0.7. "Not enough evidence" is never settled, however confident, because it means the sources found so far do not address the claim.
+- **Reflect**: an LLM sees the claim, the evidence so far and the verifier's verdict, and either writes a sharper query (the primary source, the exact figure or date, the official page) or stops because the claim is settled or cannot be checked. A query that repeats an earlier one counts as stopping.
+- **Retrieve** skips pages or document passages already found, and **verify** computes signals only for the new evidence, then re-runs the MLP on everything found so far.
+- **Cost control**: settled claims never reach the reflection step, and searches are capped (two by default), so they cost exactly what they did without the agent.
+- **Trace**: every step is saved in `claim.agent_trace` and shown in the evidence panel.
+- If the agent fails, or LangGraph is not installed, the claim falls back to the single-search pipeline.
+
+Turn it on per request with `"agent": true`, with the checkbox on the page, or for every request with `VERITY_AGENT=1`. `python scripts\test_agent.py` tests every branch of the graph offline, with no API key, database or models.
+
 ---
 
 ## 4. Code structure
@@ -209,6 +236,7 @@ The LLM is only called when it is worth it: when the MLP's confidence is below 0
 │   ├── check_setup.py             checks your setup
 │   ├── smoke_test.py              end-to-end test
 │   ├── compare_configs.py         compares configurations on the sample test cases
+│   ├── test_agent.py              offline tests for the re-retrieval agent
 │   ├── export_features.py         exports real runs for hand labelling
 │   └── test_step1.py              unit tests for number checks and NLI
 ├── samples/                       fictional annual report and test cases
@@ -224,6 +252,8 @@ In pipeline order:
 | `ai_output_claims.py` | Extracts claims with the LLM (the function keeps its original name, `ai`) |
 | `claims_Process.py` | Saves claims and works out their position in the text |
 | `evidence_search.py` | **Orchestration**: runs retrieval, verification and review for every claim in parallel, then writes all results to the database |
+| `evidence_sources.py` | One interface to the web search and the document retrieval, with optional query and already-seen sources |
+| `verify_agent.py` | The LangGraph re-retrieval agent (section 3.5) |
 | `llm_websearch.py` | Web search for evidence |
 | `doc_parsing.py` | Turns PDF, TXT, MD and DOCX files into page-by-page text |
 | `doc_store.py` | Splits and embeds documents; two-stage retrieval |
@@ -255,7 +285,7 @@ Every file starts with a short description of why it exists, how it works and wh
 | Table | Holds | Main columns |
 | --- | --- | --- |
 | `verification_task` | One check | `original_text`, `status` (pending, completed or failed), `document_id`, `summary` |
-| `claim` | Each claim in a task | `verdict`, `confidence_score`, `verify_method`, `mlp_verdict`, `explanation`, `correction`, `start_offset`, `end_offset`, `features` |
+| `claim` | Each claim in a task | `verdict`, `confidence_score`, `verify_method`, `mlp_verdict`, `explanation`, `correction`, `start_offset`, `end_offset`, `features`, `agent_trace`, `searches` |
 | `evidence` | Each claim's evidence | `source_title`, `source_url`, `evidence_text`, `relation`, `llm_relation`, `source_passage`, `quote_match`, the three NLI probabilities, `numeric_status`, `chunk_id`, `page` |
 | `document` | Uploaded documents | `filename`, `n_pages`, `n_chunks`, `embed_model` |
 | `document_chunk` | Document passages | `text`, `page`, `embedding` (a float32 vector) |
@@ -272,13 +302,13 @@ Full request and response formats are at http://127.0.0.1:8000/docs, where you c
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /api/verify` | Submits a text to check and returns a `task_id`. With the optional `document_id`, the document is used as evidence |
+| `POST /api/verify` | Submits a text to check and returns a `task_id`. With the optional `document_id`, the document is used as evidence; with `"agent": true`, the re-retrieval agent runs |
 | `GET /api/verify/{task_id}` | Returns the task. Once complete, it includes each claim's verdict, confidence, correction and position in the text |
 | `GET /api/claims/{claim_id}` | One claim in detail, with all its evidence and signals |
 | `GET /api/history` | Past tasks |
 | `POST /api/documents` | Uploads a document (PDF, TXT, MD or DOCX, up to 20 MB) |
 | `GET /api/documents` | Uploaded documents |
-| `POST /api/ask` | Asks a document a question and checks the answer; `mode` is `rag`, `perturbed` or `closed_book` |
+| `POST /api/ask` | Asks a document a question and checks the answer; `mode` is `rag`, `perturbed` or `closed_book`; `agent` as above |
 
 ---
 
@@ -300,6 +330,10 @@ All settings are environment variables with defaults. To change one for a single
 | `NLI_MODEL_NAME` | `roberta-large-mnli` | Changing it requires retraining the MLP |
 | `EMBEDDING_MODEL`, `RERANK_MODEL` | MiniLM models | Changing them requires uploading documents again |
 | `MAX_UPLOAD_MB` | `20` | Upload size limit |
+| `VERITY_AGENT` | `0` | `1` turns the re-retrieval agent on for requests that don't set `agent` |
+| `AGENT_MAX_SEARCHES` | `2` | Searches per claim with the agent, the first included |
+| `AGENT_THRESHOLD` | `REVIEW_THRESHOLD` | Confidence at which a supported or contradicted verdict counts as settled |
+| `AGENT_MODEL` | `gpt-5-mini` | The LLM that decides whether to search again |
 
 ---
 
@@ -344,10 +378,14 @@ python scripts\compare_configs.py --label no_review
 $env:VERDICT_BACKEND="rules"; $env:REVIEW_ENABLED="0"; uvicorn backend.main:app
 python scripts\compare_configs.py --label rules_only
 
+# in a new terminal, with default settings: the agent is switched on per request
+uvicorn backend.main:app
+python scripts\compare_configs.py --label agent --agent
+
 python scripts\compare_configs.py --summarize
 ```
 
-The summary lists accuracy, LLM reviews and time per text for each configuration. The test set is small (about 11 claims), so treat differences of one or two claims as noise.
+The summary lists accuracy, LLM reviews, evidence searches and time per text for each configuration. The test set is small (about 11 claims), so treat differences of one or two claims as noise.
 
 ### 8.4 Hand labelling
 

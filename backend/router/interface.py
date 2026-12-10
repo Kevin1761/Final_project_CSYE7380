@@ -28,12 +28,14 @@ MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "20")) * 1024 * 1024
 class VerifyRequest(BaseModel):
     original_text: str
     document_id: Optional[int] = None  # verify against this uploaded document instead of the web
+    agent: Optional[bool] = None       # let the agent search again on weak evidence; None = VERITY_AGENT setting
 
 
 class AskRequest(BaseModel):
     document_id: int
     question: str
     mode: Literal["rag", "closed_book", "perturbed"] = "rag"
+    agent: Optional[bool] = None
 
 
 def _require_document(document_id: int) -> None:
@@ -50,7 +52,7 @@ def _mark_failed(task_id: int) -> None:
             session.commit()
 
 
-def process_verification(task_id: int):
+def process_verification(task_id: int, use_agent: Optional[bool] = None):
     # Any exception marks the task "failed" instead of leaving it pending forever.
     try:
         with SessionLocal() as session:
@@ -64,7 +66,7 @@ def process_verification(task_id: int):
                     "No check-worthy factual claims were found in this text."
                 )
                 session.commit()
-        judgement_object = evidence_search(claims_info_object, document_id)      # retrieve + verify + review
+        judgement_object = evidence_search(claims_info_object, document_id, use_agent)  # retrieve + verify + review
         log.info("Task %s judgements: %s", task_id, judgement_object)
         if judgement_object.claim_judgement:  # insert_claims_verdict fails on an empty list
             insert_claims_verdict(judgement_object)
@@ -74,13 +76,14 @@ def process_verification(task_id: int):
         _mark_failed(task_id)
 
 
-def _start_task(text: str, document_id: Optional[int], background_tasks: BackgroundTasks) -> int:
+def _start_task(text: str, document_id: Optional[int], background_tasks: BackgroundTasks,
+                use_agent: Optional[bool] = None) -> int:
     task_id = insert_task_id(text)["task_id"]
     if document_id is not None:
         with SessionLocal() as session:
             session.get(VerificationTask, task_id).document_id = document_id
             session.commit()
-    background_tasks.add_task(process_verification, task_id)
+    background_tasks.add_task(process_verification, task_id, use_agent)
     return task_id
 
 
@@ -88,7 +91,7 @@ def _start_task(text: str, document_id: Optional[int], background_tasks: Backgro
 def verify(request: VerifyRequest, background_tasks: BackgroundTasks):
     if request.document_id is not None:
         _require_document(request.document_id)
-    task_id = _start_task(request.original_text, request.document_id, background_tasks)
+    task_id = _start_task(request.original_text, request.document_id, background_tasks, request.agent)
     return {"task_id": task_id, "status": "pending"}
 
 
@@ -125,6 +128,7 @@ def get_result(task_id: int):
                     "correction": c.correction,
                     "start_offset": c.start_offset,
                     "end_offset": c.end_offset,
+                    "searches": c.searches,
                 }
                 for c in claims
             ],
@@ -154,6 +158,8 @@ def get_claim_details(claim_id: int):
             "mlp_verdict": claim.mlp_verdict,
             "explanation": claim.explanation,
             "correction": claim.correction,
+            "searches": claim.searches,
+            "agent_trace": claim.agent_trace,
             "evidences": [
                 {
                     "evidence_id": e.evidence_id,
@@ -238,5 +244,5 @@ def ask(request: AskRequest, background_tasks: BackgroundTasks):
     result = answer_question(request.document_id, request.question, request.mode)
     if not result["answer"]:
         raise HTTPException(502, "The model returned an empty answer")
-    task_id = _start_task(result["answer"], request.document_id, background_tasks)
+    task_id = _start_task(result["answer"], request.document_id, background_tasks, request.agent)
     return {**result, "task_id": task_id, "status": "pending"}

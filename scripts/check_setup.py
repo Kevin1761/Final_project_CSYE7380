@@ -68,9 +68,10 @@ except Exception:
 report(not missing, "Required packages", "all installed" if not missing else "missing " + ", ".join(missing),
        "pip install -r requirements.txt")
 
-optional = [m for m, mod in (("datasets", "datasets"), ("scikit-learn", "sklearn"), ("trafilatura", "trafilatura"))
+optional = [m for m, mod in (("datasets", "datasets"), ("scikit-learn", "sklearn"), ("trafilatura", "trafilatura"),
+                             ("langgraph", "langgraph"))
             if importlib.util.find_spec(mod) is None]
-report(None if optional else True, "Optional packages (training, better page extraction)",
+report(None if optional else True, "Optional packages (training, better page extraction, agent)",
        "all installed" if not optional else "not installed: " + ", ".join(optional))
 
 # 3. OpenAI key
@@ -96,7 +97,7 @@ def database():
     if needed - tables:
         return False, f"missing tables: {', '.join(sorted(needed - tables))}"
     columns = {
-        "claim": {"features", "mlp_verdict", "explanation"},
+        "claim": {"features", "mlp_verdict", "explanation", "agent_trace"},
         "evidence": {"nli_entailment", "chunk_id"},
         "verification_task": {"document_id"},
     }
